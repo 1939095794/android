@@ -1,6 +1,7 @@
 package com.x8bit.bitwarden.ui.auth.feature.login
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,6 +26,8 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -40,6 +43,7 @@ import com.bitwarden.ui.platform.components.button.BitwardenOutlinedButton
 import com.bitwarden.ui.platform.components.dialog.BitwardenBasicDialog
 import com.bitwarden.ui.platform.components.dialog.BitwardenLoadingDialog
 import com.bitwarden.ui.platform.components.field.BitwardenPasswordField
+import com.bitwarden.ui.platform.components.field.BitwardenTextField
 import com.bitwarden.ui.platform.components.model.CardStyle
 import com.bitwarden.ui.platform.components.scaffold.BitwardenScaffold
 import com.bitwarden.ui.platform.components.text.BitwardenClickableText
@@ -107,7 +111,11 @@ fun LoginScreen(
             .testTag(tag = ScreenTags.LOGIN),
         topBar = {
             BitwardenTopAppBar(
-                title = stringResource(id = R.string.app_name),
+                title = if (state.isWebDavOnlyMode) {
+                    stringResource(id = BitwardenString.webdav_login)
+                } else {
+                    stringResource(id = R.string.app_name)
+                },
                 scrollBehavior = scrollBehavior,
                 navigationIcon = rememberVectorPainter(id = BitwardenDrawable.ic_close),
                 navigationIconContentDescription = stringResource(id = BitwardenString.close),
@@ -118,16 +126,22 @@ fun LoginScreen(
                             onClick = { isAccountMenuVisible = !isAccountMenuVisible },
                         )
                     }
-                    BitwardenOverflowActionItem(
-                        menuItemDataList = persistentListOf(
-                            OverflowMenuItemData(
-                                text = stringResource(id = BitwardenString.get_password_hint),
-                                onClick = {
-                                    viewModel.trySendAction(LoginAction.MasterPasswordHintClick)
-                                },
+                    if (!state.isWebDavOnlyMode) {
+                        BitwardenOverflowActionItem(
+                            menuItemDataList = persistentListOf(
+                                OverflowMenuItemData(
+                                    text = stringResource(
+                                        id = BitwardenString.get_password_hint,
+                                    ),
+                                    onClick = {
+                                        viewModel.trySendAction(
+                                            LoginAction.MasterPasswordHintClick,
+                                        )
+                                    },
+                                ),
                             ),
-                        ),
-                    )
+                        )
+                    }
                 },
             )
         },
@@ -166,6 +180,20 @@ fun LoginScreen(
             },
             onSingleSignOnClick = { viewModel.trySendAction(LoginAction.SingleSignOnClick) },
             onNotYouButtonClick = { viewModel.trySendAction(LoginAction.NotYouButtonClick) },
+            onWebDavButtonClick = { viewModel.trySendAction(LoginAction.WebDavButtonClick) },
+            onWebDavServerUrlChanged = {
+                viewModel.trySendAction(LoginAction.WebDavServerUrlChanged(it))
+            },
+            onWebDavUsernameChanged = {
+                viewModel.trySendAction(LoginAction.WebDavUsernameChanged(it))
+            },
+            onWebDavPasswordChanged = {
+                viewModel.trySendAction(LoginAction.WebDavPasswordChanged(it))
+            },
+            onWebDavLoginButtonClick = {
+                keyboardController?.hide()
+                viewModel.trySendAction(LoginAction.WebDavLoginButtonClick)
+            },
             modifier = Modifier.fillMaxSize(),
         )
     }
@@ -202,6 +230,11 @@ private fun LoginScreenContent(
     onLoginWithDeviceClick: () -> Unit,
     onSingleSignOnClick: () -> Unit,
     onNotYouButtonClick: () -> Unit,
+    onWebDavButtonClick: () -> Unit,
+    onWebDavServerUrlChanged: (String) -> Unit,
+    onWebDavUsernameChanged: (String) -> Unit,
+    onWebDavPasswordChanged: (String) -> Unit,
+    onWebDavLoginButtonClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -209,98 +242,175 @@ private fun LoginScreenContent(
             .verticalScroll(rememberScrollState()),
     ) {
         Spacer(modifier = Modifier.height(height = 12.dp))
-        BitwardenPasswordField(
-            autoFocus = true,
-            value = state.passwordInput,
-            onValueChange = onPasswordInputChanged,
-            label = stringResource(id = BitwardenString.master_password),
-            showPasswordTestTag = "PasswordVisibilityToggle",
-            supportingContentPadding = PaddingValues(),
-            supportingContent = {
-                BitwardenClickableText(
-                    label = stringResource(id = BitwardenString.get_master_passwordword_hint),
-                    onClick = onMasterPasswordClick,
-                    style = BitwardenTheme.typography.labelMedium,
-                    innerPadding = PaddingValues(all = 16.dp),
-                    shape = BitwardenTheme.shapes.contentBottom,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag(tag = "GetMasterPasswordHintLabel"),
-                )
-            },
-            passwordFieldTestTag = "MasterPasswordEntry",
-            cardStyle = CardStyle.Full,
-            modifier = Modifier
-                .standardHorizontalMargin()
-                .fillMaxWidth(),
-        )
-
-        Spacer(modifier = Modifier.height(height = 24.dp))
-
-        BitwardenFilledButton(
-            label = stringResource(id = BitwardenString.log_in_with_master_password),
-            onClick = onLoginButtonClick,
-            isEnabled = state.isLoginButtonEnabled,
-            modifier = Modifier
-                .testTag("LogInWithMasterPasswordButton")
-                .standardHorizontalMargin()
-                .fillMaxWidth(),
-        )
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        if (state.shouldShowLoginWithDevice) {
-            BitwardenOutlinedButton(
-                label = stringResource(id = BitwardenString.log_in_with_device),
-                icon = rememberVectorPainter(id = BitwardenDrawable.ic_mobile_small),
-                onClick = onLoginWithDeviceClick,
+        if (state.isWebDavOnlyMode) {
+            WebDavOnlyLoginContent(
+                state = state,
+                onWebDavServerUrlChanged = onWebDavServerUrlChanged,
+                onWebDavUsernameChanged = onWebDavUsernameChanged,
+                onWebDavPasswordChanged = onWebDavPasswordChanged,
+                onWebDavLoginButtonClick = onWebDavLoginButtonClick,
+            )
+        } else {
+            BitwardenPasswordField(
+                autoFocus = true,
+                value = state.passwordInput,
+                onValueChange = onPasswordInputChanged,
+                label = stringResource(id = BitwardenString.master_password),
+                showPasswordTestTag = "PasswordVisibilityToggle",
+                supportingContentPadding = PaddingValues(),
+                supportingContent = {
+                    BitwardenClickableText(
+                        label = stringResource(id = BitwardenString.get_master_passwordword_hint),
+                        onClick = onMasterPasswordClick,
+                        style = BitwardenTheme.typography.labelMedium,
+                        innerPadding = PaddingValues(all = 16.dp),
+                        shape = BitwardenTheme.shapes.contentBottom,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag(tag = "GetMasterPasswordHintLabel"),
+                    )
+                },
+                passwordFieldTestTag = "MasterPasswordEntry",
+                cardStyle = CardStyle.Full,
                 modifier = Modifier
-                    .testTag("LogInWithAnotherDeviceButton")
+                    .standardHorizontalMargin()
+                    .fillMaxWidth(),
+            )
+
+
+            Spacer(modifier = Modifier.height(height = 24.dp))
+
+            BitwardenFilledButton(
+                label = stringResource(id = BitwardenString.log_in_with_master_password),
+                onClick = onLoginButtonClick,
+                isEnabled = state.isLoginButtonEnabled,
+                modifier = Modifier
+                    .testTag("LogInWithMasterPasswordButton")
                     .standardHorizontalMargin()
                     .fillMaxWidth(),
             )
 
             Spacer(modifier = Modifier.height(12.dp))
+
+            if (state.shouldShowLoginWithDevice) {
+                BitwardenOutlinedButton(
+                    label = stringResource(id = BitwardenString.log_in_with_device),
+                    icon = rememberVectorPainter(id = BitwardenDrawable.ic_mobile_small),
+                    onClick = onLoginWithDeviceClick,
+                    modifier = Modifier
+                        .testTag("LogInWithAnotherDeviceButton")
+                        .standardHorizontalMargin()
+                        .fillMaxWidth(),
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+
+            BitwardenOutlinedButton(
+                label = stringResource(id = BitwardenString.log_in_sso),
+                icon = rememberVectorPainter(id = BitwardenDrawable.ic_enterprise_small),
+                onClick = onSingleSignOnClick,
+                modifier = Modifier
+                    .testTag("LogInWithSsoButton")
+                    .standardHorizontalMargin()
+                    .fillMaxWidth(),
+            )
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            Text(
+                text = stringResource(
+                    id = BitwardenString.logging_in_as_x_on_y,
+                    state.emailAddress,
+                    state.environmentLabel,
+                ),
+                textAlign = TextAlign.Center,
+                style = BitwardenTheme.typography.bodySmall,
+                color = BitwardenTheme.colorScheme.text.secondary,
+                modifier = Modifier
+                    .testTag("LoggingInAsLabel")
+                    .standardHorizontalMargin()
+                    .fillMaxWidth(),
+            )
+
+            BitwardenClickableText(
+                label = stringResource(id = BitwardenString.not_you),
+                onClick = onNotYouButtonClick,
+                style = BitwardenTheme.typography.labelMedium,
+                innerPadding = PaddingValues(vertical = 8.dp, horizontal = 16.dp),
+                modifier = Modifier
+                    .standardHorizontalMargin()
+                    .align(alignment = Alignment.CenterHorizontally)
+                    .testTag("NotYouLabel"),
+            )
         }
-
-        BitwardenOutlinedButton(
-            label = stringResource(id = BitwardenString.log_in_sso),
-            icon = rememberVectorPainter(id = BitwardenDrawable.ic_enterprise_small),
-            onClick = onSingleSignOnClick,
-            modifier = Modifier
-                .testTag("LogInWithSsoButton")
-                .standardHorizontalMargin()
-                .fillMaxWidth(),
-        )
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        Text(
-            text = stringResource(
-                id = BitwardenString.logging_in_as_x_on_y,
-                state.emailAddress,
-                state.environmentLabel,
-            ),
-            textAlign = TextAlign.Center,
-            style = BitwardenTheme.typography.bodySmall,
-            color = BitwardenTheme.colorScheme.text.secondary,
-            modifier = Modifier
-                .testTag("LoggingInAsLabel")
-                .standardHorizontalMargin()
-                .fillMaxWidth(),
-        )
-
-        BitwardenClickableText(
-            label = stringResource(id = BitwardenString.not_you),
-            onClick = onNotYouButtonClick,
-            style = BitwardenTheme.typography.labelMedium,
-            innerPadding = PaddingValues(vertical = 8.dp, horizontal = 16.dp),
-            modifier = Modifier
-                .standardHorizontalMargin()
-                .align(alignment = Alignment.CenterHorizontally)
-                .testTag("NotYouLabel"),
-        )
-        Spacer(modifier = Modifier.height(height = 16.dp))
-        Spacer(modifier = Modifier.navigationBarsPadding())
     }
+}
+
+/**
+ * The WebDAV-only sign-in form: server URL, user name, password and the login button.
+ */
+@Composable
+private fun ColumnScope.WebDavOnlyLoginContent(
+    state: LoginState,
+    onWebDavServerUrlChanged: (String) -> Unit,
+    onWebDavUsernameChanged: (String) -> Unit,
+    onWebDavPasswordChanged: (String) -> Unit,
+    onWebDavLoginButtonClick: () -> Unit,
+) {
+    BitwardenTextField(
+        label = stringResource(id = BitwardenString.webdav_server_url),
+        value = state.webDavServerUrl,
+        onValueChange = onWebDavServerUrlChanged,
+        cardStyle = CardStyle.Full,
+        keyboardType = KeyboardType.Uri,
+        imeAction = ImeAction.Next,
+        textFieldTestTag = "WebDavServerUrlEntry",
+        modifier = Modifier
+            .standardHorizontalMargin()
+            .fillMaxWidth(),
+    )
+
+    Spacer(modifier = Modifier.height(height = 8.dp))
+
+    BitwardenTextField(
+        label = stringResource(id = BitwardenString.webdav_username),
+        value = state.webDavUsername,
+        onValueChange = onWebDavUsernameChanged,
+        cardStyle = CardStyle.Full,
+        keyboardType = KeyboardType.Text,
+        imeAction = ImeAction.Next,
+        textFieldTestTag = "WebDavUsernameEntry",
+        modifier = Modifier
+            .standardHorizontalMargin()
+            .fillMaxWidth(),
+    )
+
+    Spacer(modifier = Modifier.height(height = 8.dp))
+
+    BitwardenPasswordField(
+        value = state.webDavPassword,
+        onValueChange = onWebDavPasswordChanged,
+        label = stringResource(id = BitwardenString.webdav_password),
+        showPasswordTestTag = "WebDavPasswordVisibilityToggle",
+        passwordFieldTestTag = "WebDavPasswordEntry",
+        cardStyle = CardStyle.Full,
+        modifier = Modifier
+            .standardHorizontalMargin()
+            .fillMaxWidth(),
+    )
+
+    Spacer(modifier = Modifier.height(height = 24.dp))
+
+    BitwardenFilledButton(
+        label = stringResource(id = BitwardenString.webdav_login),
+        onClick = onWebDavLoginButtonClick,
+        isEnabled = state.webDavServerUrl.isNotBlank() &&
+            state.webDavUsername.isNotBlank() &&
+            state.webDavPassword.isNotEmpty(),
+        modifier = Modifier
+            .testTag("LogInWithWebDavButton")
+            .standardHorizontalMargin()
+            .fillMaxWidth(),
+    )
 }

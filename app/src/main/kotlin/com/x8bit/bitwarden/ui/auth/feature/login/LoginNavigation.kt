@@ -16,6 +16,13 @@ fun NavigationController<AuthGraph>.navigateToLogin(
 }
 
 /**
+ * Navigate to the WebDAV-only login screen.
+ */
+fun NavigationController<AuthGraph>.navigateToWebDavLogin() {
+    this.navigate(route = AuthGraph.LoginRoute(emailAddress = "", isWebDavLogin = true))
+}
+
+/**
  * Add the Login screen to the navigation entries.
  */
 fun EntryProviderScope<AuthGraph>.loginDestination(

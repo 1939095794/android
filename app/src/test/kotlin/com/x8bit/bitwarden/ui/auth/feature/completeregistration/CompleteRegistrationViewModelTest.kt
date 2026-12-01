@@ -18,6 +18,7 @@ import com.x8bit.bitwarden.data.auth.datasource.sdk.model.PasswordStrength.LEVEL
 import com.x8bit.bitwarden.data.auth.datasource.sdk.model.PasswordStrength.LEVEL_3
 import com.x8bit.bitwarden.data.auth.datasource.sdk.model.PasswordStrength.LEVEL_4
 import com.x8bit.bitwarden.data.auth.repository.AuthRepository
+import com.x8bit.bitwarden.data.platform.datasource.disk.WebDavDiskSource
 import com.x8bit.bitwarden.data.auth.repository.model.LoginResult
 import com.x8bit.bitwarden.data.auth.repository.model.PasswordStrengthResult
 import com.x8bit.bitwarden.data.auth.repository.model.RegisterResult
@@ -668,6 +669,7 @@ class CompleteRegistrationViewModelTest : BaseViewModelTest() {
         generatorRepository = generatorRepository,
         toastManager = toastManager,
         featureFlagManager = featureFlagManager,
+        webDavDiskSource = mockk<WebDavDiskSource>(relaxed = true),
     )
 
     companion object {

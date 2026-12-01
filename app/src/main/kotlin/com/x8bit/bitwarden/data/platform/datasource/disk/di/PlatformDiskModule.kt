@@ -23,6 +23,8 @@ import com.x8bit.bitwarden.data.platform.datasource.disk.PushDiskSource
 import com.x8bit.bitwarden.data.platform.datasource.disk.PushDiskSourceImpl
 import com.x8bit.bitwarden.data.platform.datasource.disk.SettingsDiskSource
 import com.x8bit.bitwarden.data.platform.datasource.disk.SettingsDiskSourceImpl
+import com.x8bit.bitwarden.data.platform.datasource.disk.WebDavDiskSource
+import com.x8bit.bitwarden.data.platform.datasource.disk.WebDavDiskSourceImpl
 import com.x8bit.bitwarden.data.platform.datasource.disk.dao.OrganizationEventDao
 import com.x8bit.bitwarden.data.platform.datasource.disk.database.PlatformDatabase
 import com.x8bit.bitwarden.data.platform.datasource.disk.legacy.DiskSourceMigrationLogger
@@ -186,5 +188,13 @@ object PlatformDiskModule {
         keystoreEncryptedPreferences = keystoreEncryptedPreferences,
         encryptedSharedPreferences = encryptedSharedPreferences,
         json = json,
+    )
+
+    @Provides
+    @Singleton
+    fun provideWebDavDiskSource(
+        @EncryptedPreferences encryptedSharedPreferences: SharedPreferences,
+    ): WebDavDiskSource = WebDavDiskSourceImpl(
+        sharedPreferences = encryptedSharedPreferences,
     )
 }

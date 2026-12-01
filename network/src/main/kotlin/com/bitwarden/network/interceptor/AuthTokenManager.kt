@@ -23,6 +23,11 @@ private const val MISSING_PROVIDER_MESSAGE: String = "Refresh token provider is 
 private const val EXPIRATION_OFFSET_MINUTES: Long = 5L
 
 /**
+ * The authentication method recorded on the synthetic access token of a WebDAV account.
+ */
+private const val WEB_DAV_AUTHENTICATION_METHOD: String = "webdav"
+
+/**
  * Interceptor responsible for adding the auth token(Bearer) to API requests.
  */
 internal class AuthTokenManager(
@@ -52,6 +57,11 @@ internal class AuthTokenManager(
             .header(name = HEADER_KEY_AUTHORIZATION)
             ?.substringAfter(delimiter = HEADER_VALUE_BEARER_PREFIX)
             ?: return null
+        if (accessToken.isWebDavAccessToken()) {
+            // A WebDAV account has no Bitwarden session behind it: refreshing the token would
+            // fail against the configured identity server, and that failure logs the user out.
+            return null
+        }
         return when (val userId = parseJwtTokenDataOrNull(accessToken)?.userId) {
             null -> {
                 // We are unable to get the user ID, let's just let the 401 pass through.
@@ -120,6 +130,10 @@ internal class AuthTokenManager(
     }
 
     private fun Response.shouldSkipAuthentication(): Boolean = this.priorResponse != null
+
+    private fun String.isWebDavAccessToken(): Boolean = parseJwtTokenDataOrNull(this)
+        ?.authenticationMethodsReference
+        ?.contains(WEB_DAV_AUTHENTICATION_METHOD) == true
 }
 
 /**

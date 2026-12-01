@@ -60,6 +60,11 @@ sealed class AuthGraph : NavKey {
     @Serializable
     data class LoginRoute(
         val emailAddress: String,
+        /**
+         * When true the login screen is opened in WebDAV-only mode: it shows just the server URL,
+         * user name and password fields and never asks for a Bitwarden e-mail or master password.
+         */
+        val isWebDavLogin: Boolean = false,
     ) : AuthGraph()
 
     /**

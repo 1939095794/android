@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config xmlns:tools="http://schemas.android.com/tools">
 
-    <base-config cleartextTrafficPermitted="false">
+    <!-- The WebDAV backend may live on a local network server that is only reachable over
+    plain HTTP, so cleartext traffic is permitted for user configured WebDAV servers. -->
+    <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <!-- Trust pre-installed CAs -->
             <certificates src="system" />

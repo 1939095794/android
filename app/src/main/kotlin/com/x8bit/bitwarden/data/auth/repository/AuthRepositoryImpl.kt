@@ -24,7 +24,10 @@ import com.bitwarden.network.model.CreateAccountKeysResponseJson
 import com.bitwarden.network.model.DeleteAccountResponseJson
 import com.bitwarden.network.model.GetTokenResponseJson
 import com.bitwarden.network.model.IdentityTokenAuthModel
+import com.bitwarden.network.model.KdfJson
+import com.bitwarden.network.model.KdfTypeJson
 import com.bitwarden.network.model.KeysJson
+import com.bitwarden.network.model.MasterPasswordUnlockDataJson
 import com.bitwarden.network.model.OrganizationAutoEnrollStatusResponseJson
 import com.bitwarden.network.model.OrganizationKeysResponseJson
 import com.bitwarden.network.model.OrganizationType
@@ -42,6 +45,7 @@ import com.bitwarden.network.model.SetPasswordRequestJson
 import com.bitwarden.network.model.TrustedDeviceUserDecryptionOptionsJson
 import com.bitwarden.network.model.TwoFactorAuthMethod
 import com.bitwarden.network.model.TwoFactorDataModel
+import com.bitwarden.network.model.UserDecryptionOptionsJson
 import com.bitwarden.network.model.VerificationCodeResponseJson
 import com.bitwarden.network.model.VerificationOtpResponseJson
 import com.bitwarden.network.model.VerifyEmailTokenRequestJson
@@ -99,7 +103,11 @@ import com.x8bit.bitwarden.data.auth.repository.model.toLoginErrorResult
 import com.x8bit.bitwarden.data.auth.repository.util.CookieCallbackResult
 import com.x8bit.bitwarden.data.auth.repository.util.DuoCallbackTokenResult
 import com.x8bit.bitwarden.data.auth.repository.util.SsoCallbackResult
+import com.x8bit.bitwarden.data.auth.repository.util.WEB_DAV_TOKEN_EXPIRATION_SECONDS
 import com.x8bit.bitwarden.data.auth.repository.util.WebAuthResult
+import com.x8bit.bitwarden.data.auth.repository.util.WEB_DAV_LOCAL_VERIFICATION_TOKEN
+import com.x8bit.bitwarden.data.auth.repository.util.createWebDavAccessToken
+import com.x8bit.bitwarden.data.auth.repository.util.createWebDavUserId
 import com.x8bit.bitwarden.data.auth.repository.util.toAccountCryptographicState
 import com.x8bit.bitwarden.data.auth.repository.util.toDeviceInfo
 import com.x8bit.bitwarden.data.auth.repository.util.toKdfRequestModel
@@ -112,6 +120,9 @@ import com.x8bit.bitwarden.data.auth.util.KdfParamsConstants.DEFAULT_PBKDF2_ITER
 import com.x8bit.bitwarden.data.auth.util.YubiKeyResult
 import com.x8bit.bitwarden.data.auth.util.toSdkParams
 import com.x8bit.bitwarden.data.platform.datasource.disk.SettingsDiskSource
+import com.x8bit.bitwarden.data.platform.datasource.disk.WebDavDiskSource
+import com.x8bit.bitwarden.data.platform.datasource.disk.model.WebDavAccountData
+import com.x8bit.bitwarden.data.platform.datasource.disk.model.WebDavConfig
 import com.x8bit.bitwarden.data.platform.error.NoActiveUserException
 import com.x8bit.bitwarden.data.platform.manager.BiometricsEncryptionManager
 import com.x8bit.bitwarden.data.platform.manager.FeatureFlagManager
@@ -122,6 +133,8 @@ import com.x8bit.bitwarden.data.platform.repository.EnvironmentRepository
 import com.x8bit.bitwarden.data.platform.repository.SettingsRepository
 import com.x8bit.bitwarden.data.platform.util.appLinksScheme
 import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
+import com.x8bit.bitwarden.data.vault.datasource.webdav.WebDavAccountKeysJson
+import com.x8bit.bitwarden.data.vault.datasource.webdav.WebDavVaultStore
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockError
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
@@ -156,6 +169,8 @@ internal class AuthRepositoryImpl(
     private val vaultSdkSource: VaultSdkSource,
     private val authDiskSource: AuthDiskSource,
     private val settingsDiskSource: SettingsDiskSource,
+    private val webDavDiskSource: WebDavDiskSource,
+    private val webDavVaultStore: WebDavVaultStore,
     private val configDiskSource: ConfigDiskSource,
     private val environmentRepository: EnvironmentRepository,
     private val settingsRepository: SettingsRepository,
@@ -533,14 +548,20 @@ internal class AuthRepositoryImpl(
     override suspend fun login(
         email: String,
         password: String,
-    ): LoginResult = if (featureFlagManager.getFeatureFlag(key = FlagKey.SdkPreLogin)) {
-        authSdkSource.preLogin(email = email)
-    } else {
-        identityService
-            .preLogin(email = email)
-            .map { PasswordPreloginResponse(salt = email, kdf = it.kdfParams.toSdkParams()) }
-    }
-        .flatMap {
+    ): LoginResult {
+        // A WebDAV registration logs the new account in itself; the registration screen then calls
+        // login() to finish the flow, which must not reach a Bitwarden server.
+        if (isWebDavSessionActive()) {
+            return LoginResult.Success
+        }
+        return if (featureFlagManager.getFeatureFlag(key = FlagKey.SdkPreLogin)) {
+            authSdkSource.preLogin(email = email)
+        } else {
+            identityService
+                .preLogin(email = email)
+                .map { PasswordPreloginResponse(salt = email, kdf = it.kdfParams.toSdkParams()) }
+        }
+            .flatMap {
             authSdkSource.hashPassword(
                 salt = it.salt,
                 password = password,
@@ -559,14 +580,309 @@ internal class AuthRepositoryImpl(
             )
         }
         .fold(
-            onFailure = { throwable ->
-                when {
-                    throwable.isSslHandShakeError() -> LoginResult.CertificateError
-                    else -> LoginResult.Error(error = throwable)
-                }
-            },
-            onSuccess = { it },
+                onFailure = { throwable ->
+                    when {
+                        throwable.isSslHandShakeError() -> LoginResult.CertificateError
+                        else -> LoginResult.Error(error = throwable)
+                    }
+                },
+                onSuccess = { it },
+            )
+    }
+
+    /**
+     * Returns true when the active account was logged in through a WebDAV server. Such a session
+     * has no Bitwarden server behind it, so no request may be sent for it.
+     */
+    private fun isWebDavSessionActive(): Boolean =
+        (
+            authDiskSource
+                .userState
+                ?.activeUserId
+                ?.let { userId -> webDavDiskSource.getConfig(userId = userId) }
+            ) != null
+
+    @Suppress("LongMethod", "DEPRECATION")
+    override suspend fun webDAVLogin(
+        serverUrl: String,
+        username: String,
+        password: String,
+    ): LoginResult {
+        val normalizedServerUrl = serverUrl.trim().trimEnd('/')
+        if (normalizedServerUrl.isEmpty() || username.isBlank() || password.isEmpty()) {
+            return LoginResult.Error(
+                error = IllegalArgumentException(
+                    "A WebDAV server URL, username, and password are all required.",
+                ),
+            )
+        }
+        // No Bitwarden server is contacted. The credentials are stored first, because reading or
+        // writing the vault document resolves the WebDAV configuration of the active account.
+        val userId = createWebDavUserId(serverUrl = normalizedServerUrl, username = username)
+        val webDavConfig = WebDavConfig(
+            serverUrl = normalizedServerUrl,
+            username = username,
+            password = password,
         )
+        webDavDiskSource.storeConfig(userId = userId, config = webDavConfig)
+        // The account key material lives inside the WebDAV document, just like the encrypted user
+        // key that a Bitwarden server keeps for an account. Reusing it keeps previously stored
+        // ciphers decryptable; a new key pair is only generated on the very first login.
+        val vaultDocument = webDavVaultStore
+            .read(config = webDavConfig)
+            .getOrElse { throwable -> return LoginResult.Error(error = throwable) }
+        val accountData = vaultDocument.account.toAccountDataOrNull() ?: run {
+            val createdAccountData = authSdkSource
+                .makeRegisterKeys(
+                    email = username,
+                    password = password,
+                    kdf = Kdf.Pbkdf2(iterations = DEFAULT_PBKDF2_ITERATIONS.toUInt()),
+                )
+                .getOrElse { throwable -> return LoginResult.Error(error = throwable) }
+                .let { registerKeys ->
+                    WebDavAccountData(
+                        publicKey = registerKeys.keys.public,
+                        encryptedPrivateKey = registerKeys.keys.private,
+                        encryptedUserKey = registerKeys.encryptedUserKey,
+                        kdfIterations = DEFAULT_PBKDF2_ITERATIONS,
+                    )
+                }
+            webDavVaultStore
+                .modify(config = webDavConfig) { document ->
+                    document.copy(
+                        account = WebDavAccountKeysJson(
+                            publicKey = createdAccountData.publicKey,
+                            encryptedPrivateKey = createdAccountData.encryptedPrivateKey,
+                            encryptedUserKey = createdAccountData.encryptedUserKey,
+                            kdfIterations = createdAccountData.kdfIterations,
+                            createdAt = clock.instant().toString(),
+                        ),
+                    )
+                }
+                .getOrElse { throwable -> return LoginResult.Error(error = throwable) }
+            createdAccountData
+        }
+        return completeWebDavLogin(
+            userId = userId,
+            username = username,
+            password = password,
+            accountData = accountData,
+        )
+    }
+
+    override suspend fun webDAVLogin(
+        email: String,
+        masterPassword: String,
+    ): LoginResult {
+        val normalizedEmail = email.trim()
+        if (normalizedEmail.isEmpty() || masterPassword.isEmpty()) {
+            return LoginResult.Error(
+                error = IllegalArgumentException(
+                    "A WebDAV account email and master password are both required.",
+                ),
+            )
+        }
+        val pendingConfig = webDavDiskSource.getPendingConfig()
+            ?: return LoginResult.Error(
+                error = IllegalStateException(
+                    "Configure a WebDAV server on the self-hosted environment screen first.",
+                ),
+            )
+        // The WebDAV credentials identify the connection, while the e-mail typed on the login
+        // screen is the key derivation salt of the account itself.
+        val userId = createWebDavUserId(
+            serverUrl = pendingConfig.serverUrl,
+            username = pendingConfig.username,
+        )
+        val webDavConfig = WebDavConfig(
+            serverUrl = pendingConfig.serverUrl,
+            username = pendingConfig.username,
+            password = pendingConfig.password,
+        )
+        webDavDiskSource.storeConfig(userId = userId, config = webDavConfig)
+        val vaultDocument = webDavVaultStore
+            .read(config = webDavConfig)
+            .getOrElse { throwable -> return LoginResult.Error(error = throwable) }
+        val accountData = vaultDocument.account.toAccountDataOrNull()
+            ?: return LoginResult.Error(
+                error = IllegalStateException(
+                    "This WebDAV server does not hold an account yet. Create one first.",
+                ),
+            )
+        return completeWebDavLogin(
+            userId = userId,
+            username = normalizedEmail,
+            password = masterPassword,
+            accountData = accountData,
+        )
+    }
+
+    override suspend fun testWebDavConnection(config: WebDavConfig): Result<Unit> =
+        webDavVaultStore.read(config = config).map { }
+
+    override suspend fun webDAVRegister(
+        email: String,
+        masterPassword: String,
+    ): RegisterResult {
+        val normalizedEmail = email.trim()
+        if (normalizedEmail.isEmpty() || masterPassword.isEmpty()) {
+            return RegisterResult.Error(
+                errorMessage = null,
+                error = IllegalArgumentException(
+                    "A WebDAV account email and master password are both required.",
+                ),
+            )
+        }
+        val pendingConfig = webDavDiskSource.getPendingConfig()
+            ?: return RegisterResult.Error(
+                errorMessage = null,
+                error = IllegalStateException(
+                    "Configure a WebDAV server on the self-hosted environment screen first.",
+                ),
+            )
+        val userId = createWebDavUserId(
+            serverUrl = pendingConfig.serverUrl,
+            username = pendingConfig.username,
+        )
+        val webDavConfig = WebDavConfig(
+            serverUrl = pendingConfig.serverUrl,
+            username = pendingConfig.username,
+            password = pendingConfig.password,
+        )
+        val accountData = authSdkSource
+            .makeRegisterKeys(
+                email = normalizedEmail,
+                password = masterPassword,
+                kdf = Kdf.Pbkdf2(iterations = DEFAULT_PBKDF2_ITERATIONS.toUInt()),
+            )
+            .getOrElse { throwable ->
+                return RegisterResult.Error(errorMessage = null, error = throwable)
+            }
+            .let { registerKeys ->
+                WebDavAccountData(
+                    publicKey = registerKeys.keys.public,
+                    encryptedPrivateKey = registerKeys.keys.private,
+                    encryptedUserKey = registerKeys.encryptedUserKey,
+                    kdfIterations = DEFAULT_PBKDF2_ITERATIONS,
+                )
+            }
+        // A single WebDAV document holds a single account, and its key material is what protects
+        // the ciphers already stored there, so an existing account is never overwritten.
+        val existingDocument = webDavVaultStore
+            .read(config = webDavConfig)
+            .getOrElse { throwable ->
+                return RegisterResult.Error(errorMessage = null, error = throwable)
+            }
+        if (existingDocument.account != null) {
+            return RegisterResult.Error(
+                errorMessage = "该 WebDAV 服务器已存在账号，请直接登录。",
+                error = IllegalStateException("The WebDAV server already holds an account."),
+            )
+        }
+        webDavDiskSource.storeConfig(userId = userId, config = webDavConfig)
+        webDavVaultStore
+            .modify(config = webDavConfig) { document ->
+                document.copy(
+                    account = WebDavAccountKeysJson(
+                        publicKey = accountData.publicKey,
+                        encryptedPrivateKey = accountData.encryptedPrivateKey,
+                        encryptedUserKey = accountData.encryptedUserKey,
+                        kdfIterations = accountData.kdfIterations,
+                        createdAt = clock.instant().toString(),
+                    ),
+                )
+            }
+            .getOrElse { throwable ->
+                return RegisterResult.Error(errorMessage = null, error = throwable)
+            }
+        return when (
+            val loginResult = completeWebDavLogin(
+                userId = userId,
+                username = normalizedEmail,
+                password = masterPassword,
+                accountData = accountData,
+            )
+        ) {
+            is LoginResult.Success -> RegisterResult.Success
+            is LoginResult.Error -> RegisterResult.Error(
+                errorMessage = null,
+                error = loginResult.error,
+            )
+
+            else -> RegisterResult.Error(
+                errorMessage = null,
+                error = IllegalStateException("Unable to log in the new WebDAV account."),
+            )
+        }
+    }
+
+    @Suppress("LongMethod")
+    private suspend fun completeWebDavLogin(
+        userId: String,
+        username: String,
+        password: String,
+        accountData: WebDavAccountData,
+    ): LoginResult {
+        webDavDiskSource.storeAccountData(userId = userId, accountData = accountData)
+        val kdfIterations = accountData.kdfIterations
+        val accountKeys = AccountKeysJson(
+            signatureKeyPair = null,
+            publicKeyEncryptionKeyPair = AccountKeysJson.PublicKeyEncryptionKeyPair(
+                wrappedPrivateKey = accountData.encryptedPrivateKey,
+                publicKey = accountData.publicKey,
+                signedPublicKey = null,
+            ),
+            securityState = null,
+        )
+        val kdfJson = KdfJson(
+            kdfType = KdfTypeJson.PBKDF2_SHA256,
+            iterations = kdfIterations,
+            memory = null,
+            parallelism = null,
+        )
+        val expirationAsEpochTime = clock.instant().epochSecond +
+            WEB_DAV_TOKEN_EXPIRATION_SECONDS
+        val loginResponse = GetTokenResponseJson.Success(
+            accessToken = createWebDavAccessToken(
+                userId = userId,
+                email = username,
+                expirationAsEpochTime = expirationAsEpochTime.toInt(),
+            ),
+            refreshToken = "webdav-refresh-token",
+            tokenType = "Bearer",
+            expiresInSeconds = WEB_DAV_TOKEN_EXPIRATION_SECONDS,
+            key = accountData.encryptedUserKey,
+            privateKey = accountData.encryptedPrivateKey,
+            kdfType = KdfTypeJson.PBKDF2_SHA256,
+            kdfIterations = kdfIterations,
+            kdfMemory = null,
+            kdfParallelism = null,
+            accountKeys = accountKeys,
+            shouldForcePasswordReset = false,
+            twoFactorToken = null,
+            masterPasswordPolicyOptions = null,
+            userDecryptionOptions = UserDecryptionOptionsJson(
+                hasMasterPassword = true,
+                masterPasswordUnlock = MasterPasswordUnlockDataJson(
+                    salt = username,
+                    kdf = kdfJson,
+                    masterKeyWrappedUserKey = accountData.encryptedUserKey,
+                    containedKeyId = null,
+                ),
+                trustedDeviceUserDecryptionOptions = null,
+                keyConnectorUserDecryptionOptions = null,
+            ),
+        )
+        val loginResult = handleLoginCommonSuccess(
+            loginResponse = loginResponse,
+            email = username,
+            password = password,
+            deviceData = null,
+            orgIdentifier = null,
+            userConfirmedKeyConnector = false,
+        )
+        return loginResult
+    }
 
     override suspend fun login(
         email: String,
@@ -1457,8 +1773,15 @@ internal class AuthRepositoryImpl(
         email: String,
         name: String,
         receiveMarketingEmails: Boolean,
-    ): SendVerificationEmailResult =
-        identityService
+    ): SendVerificationEmailResult {
+        if (webDavDiskSource.getPendingConfig() != null) {
+            // A WebDAV server has no email service. Handing back a local token lets the registration
+            // flow continue straight to choosing a master password.
+            return SendVerificationEmailResult.Success(
+                emailVerificationToken = WEB_DAV_LOCAL_VERIFICATION_TOKEN,
+            )
+        }
+        return identityService
             .sendVerificationEmail(
                 SendVerificationEmailRequestJson(
                     email = email,
@@ -1483,6 +1806,7 @@ internal class AuthRepositoryImpl(
                 },
                 onFailure = { SendVerificationEmailResult.Error(errorMessage = null, error = it) },
             )
+    }
 
     override suspend fun validateEmailToken(email: String, token: String): EmailTokenResult {
         return identityService
@@ -2079,3 +2403,17 @@ internal class AuthRepositoryImpl(
 private fun GetTokenResponseJson.Success.privateKeyOrNull(): String? =
     this.accountKeys?.publicKeyEncryptionKeyPair?.wrappedPrivateKey
         ?: this.privateKey
+
+/**
+ * Convenience function to convert the key material persisted in the WebDAV document into the local
+ * account data representation, or null when the document does not carry any yet.
+ */
+private fun WebDavAccountKeysJson?.toAccountDataOrNull(): WebDavAccountData? =
+    this?.let {
+        WebDavAccountData(
+            publicKey = it.publicKey,
+            encryptedPrivateKey = it.encryptedPrivateKey,
+            encryptedUserKey = it.encryptedUserKey,
+            kdfIterations = it.kdfIterations,
+        )
+    }

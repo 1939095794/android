@@ -19,7 +19,10 @@ import com.bitwarden.ui.platform.model.FileData
 import com.bitwarden.ui.platform.resource.BitwardenString
 import com.bitwarden.ui.util.Text
 import com.bitwarden.ui.util.asText
+import com.x8bit.bitwarden.data.auth.repository.AuthRepository
+import com.x8bit.bitwarden.data.platform.datasource.disk.WebDavDiskSource
 import com.x8bit.bitwarden.data.platform.datasource.disk.model.MutualTlsKeyHost
+import com.x8bit.bitwarden.data.platform.datasource.disk.model.WebDavConfig
 import com.x8bit.bitwarden.data.platform.manager.CertificateManager
 import com.x8bit.bitwarden.data.platform.manager.model.ImportPrivateKeyResult
 import com.x8bit.bitwarden.data.platform.repository.EnvironmentRepository
@@ -49,6 +52,8 @@ class EnvironmentViewModel @Inject constructor(
     private val certificateManager: CertificateManager,
     private val snackbarRelayManager: SnackbarRelayManager<SnackbarRelay>,
     private val savedStateHandle: SavedStateHandle,
+    private val webDavDiskSource: WebDavDiskSource,
+    private val authRepository: AuthRepository,
     buildInfoManager: BuildInfoManager,
 ) : BaseViewModel<EnvironmentState, EnvironmentEvent, EnvironmentAction>(
     initialState = savedStateHandle[KEY_STATE] ?: run {
@@ -65,6 +70,7 @@ class EnvironmentViewModel @Inject constructor(
             apiServerUrl = environmentUrlData.api.orEmpty(),
             identityServerUrl = environmentUrlData.identity.orEmpty(),
             iconsServerUrl = environmentUrlData.icon.orEmpty(),
+            webDavUsername = webDavDiskSource.getPendingConfig()?.username.orEmpty(),
             keyAlias = keyAlias,
             keyHost = keyHost,
             dialog = null,
@@ -84,6 +90,9 @@ class EnvironmentViewModel @Inject constructor(
         is EnvironmentAction.SaveClick -> handleSaveClickAction()
         is EnvironmentAction.DialogDismiss -> handleDialogDismiss()
         is EnvironmentAction.ServerUrlChange -> handleServerUrlChangeAction(action)
+        is EnvironmentAction.WebDavUsernameChange -> handleWebDavUsernameChangeAction(action)
+        is EnvironmentAction.WebDavPasswordChange -> handleWebDavPasswordChangeAction(action)
+        is EnvironmentAction.WebDavLoginClick -> handleWebDavLoginClickAction()
         is EnvironmentAction.WebVaultServerUrlChange -> handleWebVaultServerUrlChangeAction(action)
         is EnvironmentAction.ApiServerUrlChange -> handleApiServerUrlChangeAction(action)
         is EnvironmentAction.IdentityServerUrlChange -> handleIdentityServerUrlChangeAction(action)
@@ -163,6 +172,18 @@ class EnvironmentViewModel @Inject constructor(
             ),
         )
 
+        // Keep any entered WebDAV credentials as the pending configuration so that creating an
+        // account on this self-hosted server stores it in WebDAV instead of a Bitwarden server.
+        if (state.webDavUsername.isNotBlank() && state.webDavPassword.isNotEmpty()) {
+            webDavDiskSource.storePendingConfig(
+                config = WebDavConfig(
+                    serverUrl = updatedServerUrl,
+                    username = state.webDavUsername.trim(),
+                    password = state.webDavPassword,
+                ),
+            )
+        }
+
         snackbarRelayManager.sendSnackbarData(
             data = BitwardenSnackbarData(message = BitwardenString.environment_saved.asText()),
             relay = SnackbarRelay.ENVIRONMENT_SAVED,
@@ -180,6 +201,93 @@ class EnvironmentViewModel @Inject constructor(
         mutableStateFlow.update {
             it.copy(serverUrl = action.serverUrl)
         }
+    }
+
+    private fun handleWebDavUsernameChangeAction(
+        action: EnvironmentAction.WebDavUsernameChange,
+    ) {
+        mutableStateFlow.update {
+            it.copy(webDavUsername = action.username)
+        }
+    }
+
+    private fun handleWebDavPasswordChangeAction(
+        action: EnvironmentAction.WebDavPasswordChange,
+    ) {
+        mutableStateFlow.update {
+            it.copy(webDavPassword = action.password)
+        }
+    }
+
+    private fun handleWebDavLoginClickAction() {
+        val serverUrl = state.serverUrl.prefixHttpsIfNecessaryOrNull()
+        if (serverUrl == null) {
+            showErrorDialog(message = BitwardenString.environment_page_urls_error.asText())
+            return
+        }
+        if (state.webDavUsername.isBlank()) {
+            showErrorDialog(
+                message = BitwardenString.validation_field_required.asText(
+                    BitwardenString.webdav_username.asText(),
+                ),
+            )
+            return
+        }
+        if (state.webDavPassword.isEmpty()) {
+            showErrorDialog(
+                message = BitwardenString.validation_field_required.asText(
+                    BitwardenString.webdav_password.asText(),
+                ),
+            )
+            return
+        }
+        // For a WebDAV account the WebDAV server is the self-hosted server, so it is kept as the
+        // environment before the login runs.
+        environmentRepository.environment = Environment.SelfHosted(
+            environmentUrlData = EnvironmentUrlDataJson(base = serverUrl),
+        )
+        // Storing the credentials marks this install as a WebDAV client. That is what routes a
+        // later account creation to the WebDAV store instead of a Bitwarden server.
+        webDavDiskSource.storePendingConfig(
+            config = WebDavConfig(
+                serverUrl = serverUrl,
+                username = state.webDavUsername.trim(),
+                password = state.webDavPassword,
+            ),
+        )
+        mutableStateFlow.update { it.copy(isWebDavLoginInProgress = true) }
+        // The credentials are only persisted once the server actually answers, so a typo cannot
+        // leave the install pointing at a server that does not accept them.
+        val pendingConfig = webDavDiskSource.getPendingConfig()
+        if (pendingConfig == null) {
+            mutableStateFlow.update { it.copy(isWebDavLoginInProgress = false) }
+            showErrorDialog(message = BitwardenString.generic_error_message.asText())
+            return
+        }
+        viewModelScope.launch {
+            val result = authRepository.testWebDavConnection(config = pendingConfig)
+            sendAction(
+                EnvironmentAction.Internal.ReceiveWebDavConnectionResult(
+                    success = result.isSuccess,
+                    throwable = result.exceptionOrNull(),
+                ),
+            )
+        }
+    }
+
+    private fun handleReceiveWebDavConnectionResult(
+        action: EnvironmentAction.Internal.ReceiveWebDavConnectionResult,
+    ) {
+        mutableStateFlow.update { it.copy(isWebDavLoginInProgress = false) }
+        if (action.success) {
+            showSnackbar(message = BitwardenString.webdav_connection_success.asText())
+            sendEvent(EnvironmentEvent.NavigateBack)
+            return
+        }
+        showErrorDialog(
+            message = BitwardenString.webdav_connection_failed.asText(),
+            throwable = action.throwable,
+        )
     }
 
     private fun handleCertificateInstallationResultReceive(
@@ -265,6 +373,10 @@ class EnvironmentViewModel @Inject constructor(
 
             is EnvironmentAction.Internal.ImportKeyResultReceive -> {
                 handleSaveKeyResultReceive(action)
+            }
+
+            is EnvironmentAction.Internal.ReceiveWebDavConnectionResult -> {
+                handleReceiveWebDavConnectionResult(action)
             }
         }
     }
@@ -447,6 +559,9 @@ data class EnvironmentState(
     val apiServerUrl: String,
     val identityServerUrl: String,
     val iconsServerUrl: String,
+    val webDavUsername: String = "",
+    val webDavPassword: String = "",
+    val isWebDavLoginInProgress: Boolean = false,
     val keyAlias: String,
     val dialog: DialogState?,
     // internal
@@ -636,6 +751,25 @@ sealed class EnvironmentAction {
     ) : EnvironmentAction()
 
     /**
+     * Indicates that the WebDAV username changed.
+     */
+    data class WebDavUsernameChange(
+        val username: String,
+    ) : EnvironmentAction()
+
+    /**
+     * Indicates that the WebDAV password changed.
+     */
+    data class WebDavPasswordChange(
+        val password: String,
+    ) : EnvironmentAction()
+
+    /**
+     * User clicked the WebDAV login button.
+     */
+    data object WebDavLoginClick : EnvironmentAction()
+
+    /**
      * Indicates that the certificate file selection result was received.
      */
     data class ImportCertificateFilePickerResultReceive(
@@ -677,6 +811,14 @@ sealed class EnvironmentAction {
          */
         data class ImportKeyResultReceive(
             val result: ImportPrivateKeyResult,
+        ) : Internal()
+
+        /**
+         * Indicates the result of the WebDAV connection check was received.
+         */
+        data class ReceiveWebDavConnectionResult(
+            val success: Boolean,
+            val throwable: Throwable? = null,
         ) : Internal()
     }
 }

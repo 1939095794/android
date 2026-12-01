@@ -1015,13 +1015,13 @@ data class SyncResponseJson(
             @Serializable
             data class Uri(
                 @SerialName("match")
-                val uriMatchType: UriMatchTypeJson?,
+                val uriMatchType: UriMatchTypeJson? = null,
 
                 @SerialName("uri")
-                val uri: String?,
+                val uri: String? = null,
 
                 @SerialName("uriChecksum")
-                val uriChecksum: String?,
+                val uriChecksum: String? = null,
             )
         }
 

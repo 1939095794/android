@@ -14,7 +14,10 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -32,6 +35,7 @@ import com.bitwarden.ui.platform.components.button.BitwardenOutlinedButton
 import com.bitwarden.ui.platform.components.button.BitwardenTextButton
 import com.bitwarden.ui.platform.components.dialog.BitwardenBasicDialog
 import com.bitwarden.ui.platform.components.dialog.BitwardenTwoButtonDialog
+import com.bitwarden.ui.platform.components.field.BitwardenPasswordField
 import com.bitwarden.ui.platform.components.field.BitwardenTextField
 import com.bitwarden.ui.platform.components.header.BitwardenListHeaderText
 import com.bitwarden.ui.platform.components.model.CardStyle
@@ -62,6 +66,7 @@ fun EnvironmentScreen(
     viewModel: EnvironmentViewModel = hiltViewModel(),
 ) {
     val state by viewModel.stateFlow.collectAsStateWithLifecycle()
+    var showWebDavPassword by rememberSaveable { mutableStateOf(value = false) }
     val certificateImportFilePickerLauncher = intentManager.getActivityResultLauncher { result ->
         intentManager.getFileDataFromActivityResult(result)?.let {
             viewModel.trySendAction(EnvironmentAction.ImportCertificateFilePickerResultReceive(it))
@@ -213,6 +218,62 @@ fun EnvironmentScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .standardHorizontalMargin(),
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            BitwardenListHeaderText(
+                label = stringResource(id = BitwardenString.webdav_login_summary),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .standardHorizontalMargin()
+                    .padding(horizontal = 16.dp),
+            )
+
+            Spacer(modifier = Modifier.height(height = 8.dp))
+
+            BitwardenTextField(
+                label = stringResource(id = BitwardenString.webdav_username),
+                value = state.webDavUsername,
+                onValueChange = {
+                    viewModel.trySendAction(EnvironmentAction.WebDavUsernameChange(it))
+                },
+                keyboardType = KeyboardType.Text,
+                textFieldTestTag = "WebDavUsernameEntry",
+                cardStyle = CardStyle.Full,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .standardHorizontalMargin(),
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            BitwardenPasswordField(
+                label = stringResource(id = BitwardenString.webdav_password),
+                value = state.webDavPassword,
+                showPassword = showWebDavPassword,
+                showPasswordChange = { showWebDavPassword = it },
+                onValueChange = {
+                    viewModel.trySendAction(EnvironmentAction.WebDavPasswordChange(it))
+                },
+                supportingContent = null,
+                cardStyle = CardStyle.Full,
+                passwordFieldTestTag = "WebDavPasswordEntry",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .standardHorizontalMargin(),
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            BitwardenFilledButton(
+                label = stringResource(id = BitwardenString.webdav_connect),
+                onClick = { viewModel.trySendAction(EnvironmentAction.WebDavLoginClick) },
+                isEnabled = !state.isWebDavLoginInProgress,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .standardHorizontalMargin()
+                    .testTag("WebDavLoginButton"),
             )
 
             Spacer(modifier = Modifier.height(16.dp))

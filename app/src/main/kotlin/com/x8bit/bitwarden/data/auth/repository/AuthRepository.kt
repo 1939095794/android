@@ -35,6 +35,7 @@ import com.x8bit.bitwarden.data.auth.repository.util.DuoCallbackTokenResult
 import com.x8bit.bitwarden.data.auth.repository.util.SsoCallbackResult
 import com.x8bit.bitwarden.data.auth.repository.util.WebAuthResult
 import com.x8bit.bitwarden.data.auth.util.YubiKeyResult
+import com.x8bit.bitwarden.data.platform.datasource.disk.model.WebDavConfig
 import com.x8bit.bitwarden.data.platform.datasource.network.authenticator.AuthenticatorProvider
 import com.x8bit.bitwarden.data.platform.manager.BiometricsEncryptionManager
 import com.x8bit.bitwarden.data.platform.manager.policy.PasswordPolicyManager
@@ -156,6 +157,48 @@ interface AuthRepository :
         email: String,
         password: String,
     ): LoginResult
+
+    /**
+     * Attempt to login using a WebDAV server at [serverUrl] with the given [username] and
+     * [password]. No Bitwarden server is contacted; the local keys are derived from the
+     * credentials, and all vault data is stored on the WebDAV server.
+     */
+    suspend fun webDAVLogin(
+        serverUrl: String,
+        username: String,
+        password: String,
+    ): LoginResult
+
+    /**
+     * Attempt to log in to the WebDAV server that was configured on the self-hosted environment
+     * screen, using the [email] and [masterPassword] entered on the regular Bitwarden login screens.
+     *
+     * The [email] doubles as the key derivation salt of the account, so it must match the address
+     * the account was registered with. No Bitwarden server is contacted.
+     */
+    suspend fun webDAVLogin(
+        email: String,
+        masterPassword: String,
+    ): LoginResult
+
+    /**
+     * Verify that the WebDAV server described by [config] is reachable and holds a readable vault
+     * document. Used by the self-hosted environment screen before the credentials are stored.
+     */
+    suspend fun testWebDavConnection(config: WebDavConfig): Result<Unit>
+
+    /**
+     * Create a new local account for the WebDAV server that was configured on the self-hosted
+     * environment screen.
+     *
+     * No Bitwarden server is contacted. The account keys are derived from [masterPassword], the
+     * account is written to the WebDAV document, and the user is logged in with it, exactly like a
+     * login through [webDAVLogin].
+     */
+    suspend fun webDAVRegister(
+        email: String,
+        masterPassword: String,
+    ): RegisterResult
 
     /**
      * Attempt to login with the given email and auth request ID and access code. The updated

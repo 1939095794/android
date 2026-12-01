@@ -17,6 +17,7 @@ fun NavigationController<AuthGraph>.navigateToLanding() {
  */
 fun EntryProviderScope<AuthGraph>.landingDestination(
     onNavigateToLogin: (emailAddress: String) -> Unit,
+    onNavigateToWebDavLogin: () -> Unit,
     onNavigateToEnvironment: () -> Unit,
     onNavigateToStartRegistration: () -> Unit,
     onNavigateToPreAuthSettings: () -> Unit,
@@ -24,6 +25,7 @@ fun EntryProviderScope<AuthGraph>.landingDestination(
     stayEntry<AuthGraph.LandingRoute> {
         LandingScreen(
             onNavigateToLogin = onNavigateToLogin,
+            onNavigateToWebDavLogin = onNavigateToWebDavLogin,
             onNavigateToEnvironment = onNavigateToEnvironment,
             onNavigateToStartRegistration = onNavigateToStartRegistration,
             onNavigateToPreAuthSettings = onNavigateToPreAuthSettings,

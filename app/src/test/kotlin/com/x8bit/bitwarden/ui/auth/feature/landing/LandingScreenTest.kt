@@ -68,6 +68,7 @@ class LandingScreenTest : BitwardenComposeTest() {
                     this.capturedEmail = capturedEmail
                     onNavigateToLoginCalled = true
                 },
+                onNavigateToWebDavLogin = {},
                 onNavigateToEnvironment = { onNavigateToEnvironmentCalled = true },
                 onNavigateToStartRegistration = { onNavigateToStartRegistrationCalled = true },
                 onNavigateToPreAuthSettings = { onNavigateToPreAuthSettingsCalled = true },

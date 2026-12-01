@@ -361,10 +361,15 @@ internal class VaultSyncManagerImpl(
                         }
                     }
 
-                    // Update user information with additional information from sync response
-                    authDiskSource.userState = authDiskSource.userState?.toUpdatedUserStateJson(
-                        syncResponse = syncResponse,
-                    )
+                    // Update user information with additional information from sync response. The
+                    // state is read again here because a sync can start before the login flow has
+                    // persisted its user state; writing back a state derived from an absent one
+                    // would erase the freshly stored account and log the user out on restart.
+                    authDiskSource.userState?.let { currentUserState ->
+                        authDiskSource.userState = currentUserState.toUpdatedUserStateJson(
+                            syncResponse = syncResponse,
+                        )
+                    }
 
                     unlockVaultForOrganizationsIfNecessary(syncResponse = syncResponse)
                     storeProfileData(syncResponse = syncResponse)

@@ -155,6 +155,7 @@ class LandingViewModel @Inject constructor(
             is LandingAction.RememberMeToggle -> handleRememberMeToggled(action)
             is LandingAction.EmailInputChanged -> handleEmailInputChanged(action)
             is LandingAction.EnvironmentTypeSelect -> handleEnvironmentTypeSelect(action)
+            LandingAction.WebDavLoginClick -> handleWebDavLoginClick()
             is LandingAction.Internal -> handleInternalActions(action)
         }
     }
@@ -174,6 +175,10 @@ class LandingViewModel @Inject constructor(
 
     private fun handleAppSettingsClick() {
         sendEvent(LandingEvent.NavigateToSettings)
+    }
+
+    private fun handleWebDavLoginClick() {
+        sendEvent(LandingEvent.NavigateToWebDavLogin)
     }
 
     private fun handleLockAccountClicked(action: LandingAction.LockAccountClick) {
@@ -405,6 +410,11 @@ sealed class LandingEvent {
     ) : LandingEvent()
 
     /**
+     * Navigates to the WebDAV-only login screen.
+     */
+    data object NavigateToWebDavLogin : LandingEvent()
+
+    /**
      * Navigates to the self-hosted/custom environment screen.
      */
     data object NavigateToEnvironment : LandingEvent()
@@ -425,6 +435,11 @@ sealed class LandingAction {
      * Indicates that the app settings button has been clicked.
      */
     data object AppSettingsClick : LandingAction()
+
+    /**
+     * Indicates that the "log in with WebDAV" button has been clicked.
+     */
+    data object WebDavLoginClick : LandingAction()
 
     /**
      * Indicates the user has clicked on the given [accountSummary] information in order to lock

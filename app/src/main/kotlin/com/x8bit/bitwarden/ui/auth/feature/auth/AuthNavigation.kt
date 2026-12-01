@@ -113,6 +113,7 @@ private fun EntryProviderScope<AuthGraph>.authDestinations(
         onNavigateToLogin = { emailAddress ->
             navigationController.navigateToLogin(emailAddress = emailAddress)
         },
+        onNavigateToWebDavLogin = { navigationController.navigateToEnvironment() },
         onNavigateToEnvironment = { navigationController.navigateToEnvironment() },
         onNavigateToStartRegistration = { navigationController.navigateToStartRegistration() },
         onNavigateToPreAuthSettings = { navigationController.navigateToPreAuthSettings() },

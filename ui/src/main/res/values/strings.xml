@@ -1439,4 +1439,12 @@ Do you want to switch to this account?</string>
     <string name="turn_off">Turn off</string>
     <string name="turn_off_biometric_question">Turn off biometrics?</string>
     <string name="unlocking_will_require_your_master_password">Unlocking will require your master password. You can turn biometrics back on in Settings.</string>
+    <string name="webdav_login">Log in with WebDAV</string>
+    <string name="webdav_login_summary">Use a WebDAV server to store your vault instead of a Bitwarden account.</string>
+    <string name="webdav_server_url">Server URL</string>
+    <string name="webdav_username">Username</string>
+    <string name="webdav_password">Password</string>
+    <string name="webdav_connect">Connect and save</string>
+    <string name="webdav_connection_success">Connected to the WebDAV server.</string>
+    <string name="webdav_connection_failed">Could not connect to the WebDAV server. Check the server URL, username and password.</string>
 </resources>

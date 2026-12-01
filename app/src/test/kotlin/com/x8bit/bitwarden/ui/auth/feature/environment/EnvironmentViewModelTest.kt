@@ -14,6 +14,8 @@ import com.bitwarden.ui.platform.manager.snackbar.SnackbarRelayManager
 import com.bitwarden.ui.platform.model.FileData
 import com.bitwarden.ui.platform.resource.BitwardenString
 import com.bitwarden.ui.util.asText
+import com.x8bit.bitwarden.data.auth.repository.AuthRepository
+import com.x8bit.bitwarden.data.platform.datasource.disk.WebDavDiskSource
 import com.x8bit.bitwarden.data.platform.datasource.disk.model.MutualTlsKeyHost
 import com.x8bit.bitwarden.data.platform.manager.CertificateManager
 import com.x8bit.bitwarden.data.platform.manager.model.ImportPrivateKeyResult
@@ -823,6 +825,8 @@ class EnvironmentViewModelTest : BaseViewModelTest() {
             snackbarRelayManager = snackbarRelayManager,
             buildInfoManager = buildInfoManager,
             savedStateHandle = savedStateHandle,
+            webDavDiskSource = mockk<WebDavDiskSource>(relaxed = true),
+            authRepository = mockk<AuthRepository>(relaxed = true),
         )
 
     //endregion Helper methods

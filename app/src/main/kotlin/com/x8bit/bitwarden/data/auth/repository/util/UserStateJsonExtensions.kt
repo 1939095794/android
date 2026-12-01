@@ -8,6 +8,7 @@ import com.bitwarden.network.model.MasterPasswordUnlockDataJson
 import com.bitwarden.network.model.OrganizationType
 import com.bitwarden.network.model.SyncResponseJson
 import com.bitwarden.network.model.UserDecryptionOptionsJson
+import com.bitwarden.network.util.parseJwtTokenDataOrNull
 import com.bitwarden.policies.Policy
 import com.bitwarden.policies.PolicyType
 import com.bitwarden.ui.platform.base.util.toHexColorRepresentation
@@ -37,6 +38,8 @@ fun UserStateJson.toUpdatedUserStateJson(
     val userId = syncProfile.id
     val account = this.accounts[userId] ?: return this
     val profile = account.profile
+    // A sync response without decryption options must not erase the master password unlock data
+    // persisted at login, otherwise the account could never be unlocked again after a restart.
     val masterPasswordUnlockKdf = syncResponse.userDecryption?.masterPasswordUnlock?.kdf
     val userDecryptionOptions = syncResponse
         .userDecryption
@@ -54,12 +57,7 @@ fun UserStateJson.toUpdatedUserStateJson(
                     masterPasswordUnlock = syncUserDecryption.masterPasswordUnlock,
                 )
         }
-        ?: profile
-            .userDecryptionOptions
-            ?.copy(
-                hasMasterPassword = false,
-                masterPasswordUnlock = null,
-            )
+        ?: profile.userDecryptionOptions
     val forcePasswordResetReason = syncProfile.getForcePasswordResetReason(
         userDecryptionOptions = userDecryptionOptions,
         previousForcePasswordResetReason = profile.forcePasswordResetReason,
@@ -232,10 +230,25 @@ fun UserStateJson.toUserState(
                 val profile = accountJson.profile
                 val userId = profile.userId
                 val vaultUnlocked = vaultState.statusFor(userId) == VaultUnlockData.Status.UNLOCKED
-                val needsPasswordReset = profile.forcePasswordResetReason != null
+                // A WebDAV account has no Bitwarden server behind it, so every server-side
+                // account state (trusted devices, key connector, forced password resets and
+                // "set a master password" onboarding) is meaningless for it. Left unchecked
+                // those states send the user to screens that immediately log them out.
+                val isWebDavAccount = userAccountTokens
+                    .find { it.userId == userId }
+                    ?.accessToken
+                    ?.let { parseJwtTokenDataOrNull(jwtToken = it) }
+                    ?.authenticationMethodsReference
+                    ?.contains(WEB_DAV_AUTHENTICATION_METHOD) == true
+                val needsPasswordReset = !isWebDavAccount &&
+                    profile.forcePasswordResetReason != null
                 val decryptionOptions = profile.userDecryptionOptions
-                val trustedDeviceOptions = decryptionOptions?.trustedDeviceUserDecryptionOptions
-                val keyConnectorOptions = decryptionOptions?.keyConnectorUserDecryptionOptions
+                val trustedDeviceOptions = decryptionOptions
+                    ?.trustedDeviceUserDecryptionOptions
+                    ?.takeUnless { isWebDavAccount }
+                val keyConnectorOptions = decryptionOptions
+                    ?.keyConnectorUserDecryptionOptions
+                    ?.takeUnless { isWebDavAccount }
                 val organizations = userOrganizationsList
                     .find { it.userId == userId }
                     ?.organizations
@@ -259,6 +272,7 @@ fun UserStateJson.toUserState(
                 // never needs one, even after being promoted to owner or admin. Any other user
                 // without a password needs to set one.
                 val userNeedsMasterPassword = when {
+                    isWebDavAccount -> false
                     trustedDevice != null -> hasManageResetPasswordPermission
                     keyConnectorOptions != null -> false
                     else -> true
@@ -299,7 +313,11 @@ fun UserStateJson.toUserState(
                     isBiometricsEnabled = isBiometricsEnabledProvider(userId),
                     vaultUnlockType = vaultUnlockTypeProvider(userId),
                     needsMasterPassword = needsMasterPassword,
-                    hasMasterPassword = decryptionOptions?.hasMasterPassword != false,
+                    // A WebDAV account always unlocks with the master password entered on the login
+                    // or registration screen, so it must never be treated as password-less (that
+                    // would make VaultUnlockViewModel log the user out on the next app start).
+                    hasMasterPassword = isWebDavAccount ||
+                        decryptionOptions?.hasMasterPassword != false,
                     trustedDevice = trustedDevice,
                     isUsingKeyConnector = userIsUsingKeyConnectorList
                         .find { it.userId == userId }

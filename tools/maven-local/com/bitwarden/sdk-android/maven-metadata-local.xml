@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<metadata>
+  <groupId>com.bitwarden</groupId>
+  <artifactId>sdk-android</artifactId>
+  <versioning>
+    <latest>LOCAL</latest>
+    <release>LOCAL</release>
+    <versions>
+      <version>LOCAL</version>
+    </versions>
+    <lastUpdated>20261121135740</lastUpdated>
+  </versioning>
+</metadata>

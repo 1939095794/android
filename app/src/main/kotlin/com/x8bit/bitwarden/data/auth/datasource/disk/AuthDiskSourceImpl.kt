@@ -114,11 +114,12 @@ class AuthDiskSourceImpl(
     }
 
     override var userState: UserStateJson?
-        get() = getString(key = STATE_KEY)?.let { json.decodeFromStringOrNull(it) }
+        get() = getString(key = STATE_KEY)
+            ?.let { json.decodeFromStringOrNull<UserStateJson>(it) }
         set(value) {
             putString(
                 key = STATE_KEY,
-                value = value?.let { json.encodeToString(value) },
+                value = value?.let { json.encodeToString(UserStateJson.serializer(), it) },
             )
             mutableUserStateFlow.tryEmit(value)
         }

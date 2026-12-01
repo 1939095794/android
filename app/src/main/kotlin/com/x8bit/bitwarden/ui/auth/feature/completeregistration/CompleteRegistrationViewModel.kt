@@ -18,6 +18,7 @@ import com.x8bit.bitwarden.data.auth.repository.AuthRepository
 import com.x8bit.bitwarden.data.auth.repository.model.LoginResult
 import com.x8bit.bitwarden.data.auth.repository.model.PasswordStrengthResult
 import com.x8bit.bitwarden.data.auth.repository.model.RegisterResult
+import com.x8bit.bitwarden.data.platform.datasource.disk.WebDavDiskSource
 import com.x8bit.bitwarden.data.platform.manager.FeatureFlagManager
 import com.x8bit.bitwarden.data.platform.manager.SpecialCircumstanceManager
 import com.x8bit.bitwarden.data.platform.repository.EnvironmentRepository
@@ -63,6 +64,7 @@ class CompleteRegistrationViewModel @AssistedInject constructor(
     private val specialCircumstanceManager: SpecialCircumstanceManager,
     private val toastManager: ToastManager,
     private val featureFlagManager: FeatureFlagManager,
+    private val webDavDiskSource: WebDavDiskSource,
 ) : BaseViewModel<CompleteRegistrationState, CompleteRegistrationEvent, CompleteRegistrationAction>(
     initialState = savedStateHandle[KEY_STATE] ?: CompleteRegistrationState(
         userEmail = route.emailAddress,
@@ -386,17 +388,27 @@ class CompleteRegistrationViewModel @AssistedInject constructor(
             it.copy(dialog = CompleteRegistrationDialog.Loading)
         }
         viewModelScope.launch {
-            // Update region accordingly to a user email
-            environmentRepository.loadEnvironmentForEmail(state.userEmail)
-            val result = authRepository.register(
-                shouldCheckDataBreaches = shouldCheckForDataBreaches,
-                isMasterPasswordStrong = shouldIgnorePasswordStrength ||
-                    state.isMasterPasswordStrong,
-                emailVerificationToken = state.emailVerificationToken,
-                email = state.userEmail,
-                masterPassword = state.passwordInput,
-                masterPasswordHint = state.passwordHintInput.ifBlank { null },
-            )
+            val pendingWebDavConfig = webDavDiskSource.getPendingConfig()
+            val result = if (pendingWebDavConfig != null) {
+                // The WebDAV server stores the new account itself, so there is no Bitwarden server
+                // to pick a region from and no data breach check to run.
+                authRepository.webDAVRegister(
+                    email = state.userEmail,
+                    masterPassword = state.passwordInput,
+                )
+            } else {
+                // Update region accordingly to a user email
+                environmentRepository.loadEnvironmentForEmail(state.userEmail)
+                authRepository.register(
+                    shouldCheckDataBreaches = shouldCheckForDataBreaches,
+                    isMasterPasswordStrong = shouldIgnorePasswordStrength ||
+                        state.isMasterPasswordStrong,
+                    emailVerificationToken = state.emailVerificationToken,
+                    email = state.userEmail,
+                    masterPassword = state.passwordInput,
+                    masterPasswordHint = state.passwordHintInput.ifBlank { null },
+                )
+            }
             sendAction(
                 Internal.ReceiveRegisterResult(
                     registerResult = result,

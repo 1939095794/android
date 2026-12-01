@@ -133,7 +133,9 @@ import com.x8bit.bitwarden.data.auth.repository.util.toUserState
 import com.x8bit.bitwarden.data.auth.repository.util.updateMasterPasswordUnlock
 import com.x8bit.bitwarden.data.auth.util.YubiKeyResult
 import com.x8bit.bitwarden.data.auth.util.toSdkParams
+import com.x8bit.bitwarden.data.platform.datasource.disk.WebDavDiskSource
 import com.x8bit.bitwarden.data.platform.datasource.disk.util.FakeSettingsDiskSource
+import com.x8bit.bitwarden.data.vault.datasource.webdav.WebDavVaultStore
 import com.x8bit.bitwarden.data.platform.error.NoActiveUserException
 import com.x8bit.bitwarden.data.platform.manager.FeatureFlagManager
 import com.x8bit.bitwarden.data.platform.manager.LogsManager
@@ -325,6 +327,8 @@ class AuthRepositoryTest {
         organizationManager = organizationManager,
         onboardingManager = onboardingManager,
         authStateManager = authStateManager,
+        webDavDiskSource = mockk(),
+        webDavVaultStore = mockk(),
     )
 
     @BeforeEach

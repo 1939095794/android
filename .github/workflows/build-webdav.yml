@@ -1,0 +1,61 @@
+name: Build WebDAV edition (Android)
+
+# WebDAV 改造版 Bitwarden —— 三端之一：android fork
+# 产物：standard/debug APK
+# SDK 依赖：仓库内 tools/maven-local 固化的 sdk-android-LOCAL.aar（41MB），无需任何私有 token
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: webdav-build-android
+  cancel-in-progress: false
+
+jobs:
+  apk:
+    name: Android debug APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install NDK
+        run: sdkmanager "ndk;27.2.12479018"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # settings.gradle.kts:36 在 localSdk=true 时启用 mavenLocal()；
+      # app/build.gradle.kts:227 在 localSdk=true 时把 sdk-android 替换为 sdk-android:LOCAL。
+      # user.properties 被 .gitignore 忽略，故在 CI 中现场生成。
+      - name: Configure local SDK
+        run: |
+          printf 'localSdk=true\n' > user.properties
+          echo "maven.repo.local=$PWD/tools/maven-local" >> gradle.properties
+
+      - name: Build debug APK
+        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Verify APK
+        run: |
+          APK="app/build/outputs/apk/standard/debug/com.x8bit.bitwarden.dev.apk"
+          test -f "$APK" || { echo "APK not found"; exit 1; }
+          ls -la "$APK"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Bitwarden-WebDAV-Android
+          path: app/build/outputs/apk/standard/debug/*.apk
+          if-no-files-found: error

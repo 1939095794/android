@@ -15,6 +15,7 @@ import com.x8bit.bitwarden.data.auth.repository.AuthRepository
 import com.x8bit.bitwarden.data.auth.repository.model.KnownDeviceResult
 import com.x8bit.bitwarden.data.auth.repository.model.LoginResult
 import com.x8bit.bitwarden.data.auth.repository.model.LogoutReason
+import com.x8bit.bitwarden.data.platform.datasource.disk.WebDavDiskSource
 import com.x8bit.bitwarden.data.platform.repository.EnvironmentRepository
 import com.x8bit.bitwarden.data.platform.util.toUriOrNull
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
@@ -43,6 +44,7 @@ class LoginViewModel @AssistedInject constructor(
     private val environmentRepository: EnvironmentRepository,
     private val authRepository: AuthRepository,
     private val vaultRepository: VaultRepository,
+    private val webDavDiskSource: WebDavDiskSource,
 ) : BaseViewModel<LoginState, LoginEvent, LoginAction>(
     // We load the state from the savedStateHandle for testing purposes.
     initialState = savedStateHandle[KEY_STATE] ?: LoginState(
@@ -58,8 +60,23 @@ class LoginViewModel @AssistedInject constructor(
             .orEmpty()
             .toImmutableList(),
         shouldShowLoginWithDevice = false,
+        isWebDavOnlyMode = route.isWebDavLogin,
+        isWebDavFormVisible = route.isWebDavLogin,
     ),
 ) {
+    /**
+     * True when this screen was opened to sign in to a WebDAV server only, which skips every
+     * Bitwarden-specific part of the login flow (e-mail, master password, known device, SSO).
+     */
+    private val isWebDavLogin: Boolean = route.isWebDavLogin
+
+    /**
+     * True when a WebDAV server was configured on the self-hosted environment screen. The email
+     * and master password typed here then unlock the account stored on that server instead of a
+     * Bitwarden account.
+     */
+    private val isWebDavAccountLogin: Boolean = webDavDiskSource.getPendingConfig() != null
+
     /**
      * Factory for creating a [LoginViewModel] for a specific [AuthGraph.LoginRoute].
      */
@@ -72,12 +89,18 @@ class LoginViewModel @AssistedInject constructor(
     }
 
     init {
-        viewModelScope.launch {
-            trySendAction(
-                LoginAction.Internal.ReceiveKnownDeviceResult(
-                    knownDeviceResult = authRepository.getIsKnownDevice(state.emailAddress),
-                ),
-            )
+        if (isWebDavLogin || isWebDavAccountLogin) {
+            // A WebDAV account has no Bitwarden known-device entry, so there is nothing to look up
+            // and the initial loading dialog is dismissed right away.
+            mutableStateFlow.update { it.copy(dialogState = null) }
+        } else {
+            viewModelScope.launch {
+                trySendAction(
+                    LoginAction.Internal.ReceiveKnownDeviceResult(
+                        knownDeviceResult = authRepository.getIsKnownDevice(state.emailAddress),
+                    ),
+                )
+            }
         }
     }
 
@@ -95,6 +118,11 @@ class LoginViewModel @AssistedInject constructor(
             LoginAction.SingleSignOnClick -> handleSingleSignOnClicked()
             is LoginAction.PasswordInputChanged -> handlePasswordInputChanged(action)
             is LoginAction.ErrorDialogDismiss -> handleErrorDialogDismiss()
+            LoginAction.WebDavButtonClick -> handleWebDavButtonClicked()
+            is LoginAction.WebDavServerUrlChanged -> handleWebDavServerUrlChanged(action)
+            is LoginAction.WebDavUsernameChanged -> handleWebDavUsernameChanged(action)
+            is LoginAction.WebDavPasswordChanged -> handleWebDavPasswordChanged(action)
+            LoginAction.WebDavLoginButtonClick -> handleWebDavLoginButtonClicked()
 
             is LoginAction.Internal.ReceiveLoginResult -> {
                 handleReceiveLoginResult(action = action)
@@ -258,10 +286,17 @@ class LoginViewModel @AssistedInject constructor(
             )
         }
         viewModelScope.launch {
-            val result = authRepository.login(
-                email = state.emailAddress,
-                password = state.passwordInput,
-            )
+            val result = if (isWebDavAccountLogin) {
+                authRepository.webDAVLogin(
+                    email = state.emailAddress,
+                    masterPassword = state.passwordInput,
+                )
+            } else {
+                authRepository.login(
+                    email = state.emailAddress,
+                    password = state.passwordInput,
+                )
+            }
             sendAction(
                 LoginAction.Internal.ReceiveLoginResult(
                     loginResult = result,
@@ -292,6 +327,44 @@ class LoginViewModel @AssistedInject constructor(
             )
         }
     }
+
+    private fun handleWebDavButtonClicked() {
+        mutableStateFlow.update { it.copy(isWebDavFormVisible = !it.isWebDavFormVisible) }
+    }
+
+    private fun handleWebDavServerUrlChanged(action: LoginAction.WebDavServerUrlChanged) {
+        mutableStateFlow.update { it.copy(webDavServerUrl = action.serverUrl) }
+    }
+
+    private fun handleWebDavUsernameChanged(action: LoginAction.WebDavUsernameChanged) {
+        mutableStateFlow.update { it.copy(webDavUsername = action.username) }
+    }
+
+    private fun handleWebDavPasswordChanged(action: LoginAction.WebDavPasswordChanged) {
+        mutableStateFlow.update { it.copy(webDavPassword = action.password) }
+    }
+
+    private fun handleWebDavLoginButtonClicked() {
+        mutableStateFlow.update {
+            it.copy(
+                dialogState = LoginState.DialogState.Loading(
+                    message = BitwardenString.logging_in.asText(),
+                ),
+            )
+        }
+        viewModelScope.launch {
+            val result = authRepository.webDAVLogin(
+                serverUrl = state.webDavServerUrl,
+                username = state.webDavUsername,
+                password = state.webDavPassword,
+            )
+            sendAction(
+                LoginAction.Internal.ReceiveLoginResult(
+                    loginResult = result,
+                ),
+            )
+        }
+    }
 }
 
 /**
@@ -307,6 +380,15 @@ data class LoginState(
     val dialogState: DialogState?,
     val accountSummaries: ImmutableList<AccountSummary>,
     val shouldShowLoginWithDevice: Boolean,
+    /**
+     * True when the screen only offers WebDAV sign-in and hides the Bitwarden master password flow.
+     */
+    val isWebDavOnlyMode: Boolean = false,
+    val isWebDavFormVisible: Boolean = false,
+    val webDavServerUrl: String = "",
+    val webDavUsername: String = "",
+    // We never want this saved since the input is sensitive data.
+    @IgnoredOnParcel val webDavPassword: String = "",
 ) : Parcelable {
     /**
      * Represents the current state of any dialogs on the screen.
@@ -443,6 +525,32 @@ sealed class LoginAction {
      * Indicates that the password input has changed.
      */
     data class PasswordInputChanged(val input: String) : LoginAction()
+
+    /**
+     * Indicates that the "Log in with WebDAV" button has been clicked, toggling the visibility of
+     * the WebDAV login form.
+     */
+    data object WebDavButtonClick : LoginAction()
+
+    /**
+     * Indicates that the WebDAV server URL input has changed.
+     */
+    data class WebDavServerUrlChanged(val serverUrl: String) : LoginAction()
+
+    /**
+     * Indicates that the WebDAV username input has changed.
+     */
+    data class WebDavUsernameChanged(val username: String) : LoginAction()
+
+    /**
+     * Indicates that the WebDAV password input has changed.
+     */
+    data class WebDavPasswordChanged(val password: String) : LoginAction()
+
+    /**
+     * Indicates that the WebDAV login button has been clicked.
+     */
+    data object WebDavLoginButtonClick : LoginAction()
 
     /**
      * Models actions that the [LoginViewModel] itself might send.

@@ -1430,4 +1430,12 @@
     <string name="turn_off">关闭</string>
     <string name="turn_off_biometric_question">关闭生物识别吗？</string>
     <string name="unlocking_will_require_your_master_password">解锁将要求您的主密码。您可以在「设置」中重新开启生物识别。</string>
+    <string name="webdav_login">使用 WebDAV 登录</string>
+    <string name="webdav_login_summary">使用 WebDAV 服务器代替 Bitwarden 账户存储您的密码库。</string>
+    <string name="webdav_server_url">服务器地址</string>
+    <string name="webdav_username">用户名</string>
+    <string name="webdav_password">密码</string>
+    <string name="webdav_connect">连接并保存</string>
+    <string name="webdav_connection_success">已连接到 WebDAV 服务器。</string>
+    <string name="webdav_connection_failed">无法连接 WebDAV 服务器，请检查服务器地址、用户名和密码。</string>
 </resources>

@@ -41,6 +41,7 @@ import com.bitwarden.ui.platform.components.account.BitwardenAccountSwitcher
 import com.bitwarden.ui.platform.components.account.BitwardenPlaceholderAccountActionItem
 import com.bitwarden.ui.platform.components.appbar.BitwardenTopAppBar
 import com.bitwarden.ui.platform.components.button.BitwardenFilledButton
+import com.bitwarden.ui.platform.components.button.BitwardenOutlinedButton
 import com.bitwarden.ui.platform.components.button.BitwardenTextButton
 import com.bitwarden.ui.platform.components.dialog.BitwardenBasicDialog
 import com.bitwarden.ui.platform.components.dialog.BitwardenTwoButtonDialog
@@ -65,6 +66,7 @@ import com.x8bit.bitwarden.ui.platform.util.ScreenTags
 @Suppress("LongMethod")
 fun LandingScreen(
     onNavigateToLogin: (emailAddress: String) -> Unit,
+    onNavigateToWebDavLogin: () -> Unit,
     onNavigateToEnvironment: () -> Unit,
     onNavigateToStartRegistration: () -> Unit,
     onNavigateToPreAuthSettings: () -> Unit,
@@ -75,6 +77,7 @@ fun LandingScreen(
     EventsEffect(viewModel = viewModel) { event ->
         when (event) {
             is LandingEvent.NavigateToLogin -> onNavigateToLogin(event.emailAddress)
+            LandingEvent.NavigateToWebDavLogin -> onNavigateToWebDavLogin()
             LandingEvent.NavigateToEnvironment -> onNavigateToEnvironment()
             LandingEvent.NavigateToStartRegistration -> onNavigateToStartRegistration()
             LandingEvent.NavigateToSettings -> onNavigateToPreAuthSettings()
@@ -172,6 +175,7 @@ fun LandingScreen(
             onRememberMeToggle = { viewModel.trySendAction(LandingAction.RememberMeToggle(it)) },
             onContinueClick = { viewModel.trySendAction(LandingAction.ContinueButtonClick) },
             onCreateAccountClick = { viewModel.trySendAction(LandingAction.CreateAccountClick) },
+            onWebDavLoginClick = { viewModel.trySendAction(LandingAction.WebDavLoginClick) },
             onAppSettingsClick = { viewModel.trySendAction(LandingAction.AppSettingsClick) },
         )
     }
@@ -186,6 +190,7 @@ private fun LandingScreenContent(
     onRememberMeToggle: (Boolean) -> Unit,
     onContinueClick: () -> Unit,
     onCreateAccountClick: () -> Unit,
+    onWebDavLoginClick: () -> Unit,
     onAppSettingsClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -305,6 +310,18 @@ private fun LandingScreenContent(
                 Spacer(modifier = Modifier.height(height = 8.dp))
             }
         }
+
+        BitwardenOutlinedButton(
+            label = stringResource(id = BitwardenString.webdav_login),
+            onClick = onWebDavLoginClick,
+            modifier = Modifier
+                .testTag("LogInWithWebDavLandingButton")
+                .standardHorizontalMargin()
+                .fillMaxWidth(),
+        )
+
+        Spacer(modifier = Modifier.height(height = 8.dp))
+
         BitwardenTextButton(
             label = stringResource(id = BitwardenString.app_settings),
             onClick = onAppSettingsClick,

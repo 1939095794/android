@@ -14,6 +14,7 @@ import com.x8bit.bitwarden.data.auth.repository.model.KnownDeviceResult
 import com.x8bit.bitwarden.data.auth.repository.model.LoginResult
 import com.x8bit.bitwarden.data.auth.repository.model.LogoutReason
 import com.x8bit.bitwarden.data.auth.repository.model.UserState
+import com.x8bit.bitwarden.data.platform.datasource.disk.WebDavDiskSource
 import com.x8bit.bitwarden.data.platform.manager.model.FirstTimeState
 import com.x8bit.bitwarden.data.platform.repository.util.FakeEnvironmentRepository
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
@@ -695,6 +696,7 @@ class LoginViewModelTest : BaseViewModelTest() {
             savedStateHandle = SavedStateHandle().apply {
                 set(key = "state", value = state)
             },
+            webDavDiskSource = mockk<WebDavDiskSource>(relaxed = true),
         )
 
     companion object {
