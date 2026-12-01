@@ -46,13 +46,17 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      # settings.gradle.kts:36 在 localSdk=true 时启用 mavenLocal()；
-      # app/build.gradle.kts:227 在 localSdk=true 时把 sdk-android 替换为 sdk-android:LOCAL。
-      # user.properties 被 .gitignore 忽略，故在 CI 中现场生成。
+      # settings.gradle.kts:37-39 在 localSdk=true 时启用 mavenLocal()，
+      # app/build.gradle.kts:227-230 在 localSdk=true 时把 sdk-android 依赖替换为 sdk-android:LOCAL。
+      # mavenLocal() 固定读取 ~/.m2/repository，因此把仓库内固化的 aar 铺到该目录，
+      # 这样无需任何私有 token(GitHub Packages) 也能解析 SDK。
       - name: Configure local SDK
         run: |
           printf 'localSdk=true\n' > user.properties
-          echo "maven.repo.local=$PWD/tools/maven-local" >> gradle.properties
+          M2="$HOME/.m2/repository"
+          mkdir -p "$M2"
+          cp -a tools/maven-local/. "$M2"/
+          ls -la "$M2/com/bitwarden/sdk-android/LOCAL/" | head
 
       - name: Build debug APK
         run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
