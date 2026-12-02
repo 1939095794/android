@@ -72,3 +72,43 @@ jobs:
           name: Bitwarden-WebDAV-Android
           path: app/build/outputs/apk/standard/debug/*.apk
           if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Bitwarden-Android-Stage
+          path: app/build/outputs/apk/standard/debug/*.apk
+          if-no-files-found: error
+
+  # 产物发布到 Releases（公开可下载、长期保留，不需要登录）
+  release:
+    name: Publish release
+    needs: [apk]
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Bitwarden-Android-Stage
+          path: out
+
+      - name: Show files
+        run: ls -la out
+
+      - name: Create or update release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: webdav-latest
+          name: WebDAV edition (latest build)
+          body: |
+            自动构建的 WebDAV 改造版 Bitwarden 安卓端。
+
+            - 提交：${{ github.sha }}
+            - 运行：#${{ github.run_number }}
+          files: out/*.apk
+          prerelease: false
+          make_latest: true
+          overwrite_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
