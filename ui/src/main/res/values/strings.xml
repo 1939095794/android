@@ -48,6 +48,7 @@
     <string name="my_vault">My vault</string>
     <string name="name">Name</string>
     <string name="item_name_required">Item name (required)</string>
+    <string name="send_name">Send name</string>
     <string name="send_name_required">Send name (required)</string>
     <string name="no">No</string>
     <string name="notes">Notes</string>
@@ -1447,4 +1448,12 @@ Do you want to switch to this account?</string>
     <string name="webdav_connect">Connect and save</string>
     <string name="webdav_connection_success">Connected to the WebDAV server.</string>
     <string name="webdav_connection_failed">Could not connect to the WebDAV server. Check the server URL, username and password.</string>
+    <string name="set_up_autofill">Set up autofill</string>
+    <string name="bitwarden_can_suggest_your_passwords_and_other_credentials">Bitwarden can suggest your passwords and other credentials when you sign in to apps and websites.</string>
+    <string name="dont_remind_me_again">Don’t remind me again</string>
+    <string name="turn_on_autofill_in_x">Turn on autofill in %1$s</string>
+    <string name="x_needs_one_more_setting_before_bitwarden_can_fill_your_passwords">%1$s needs one more setting before Bitwarden can fill your passwords.</string>
+    <string name="turn_on_in_x">Turn on in %1$s</string>
+    <string name="having_trouble_get_help">Having trouble? Get help</string>
+    <string name="text_to_share_required">Text to share (required)</string>
 </resources>
