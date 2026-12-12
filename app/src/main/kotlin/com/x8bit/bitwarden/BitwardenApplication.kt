@@ -1,8 +1,10 @@
 package com.x8bit.bitwarden
 
 import android.app.Application
-import android.content.pm.PackageManager
-import android.provider.Settings
+import android.content.ComponentName
+import android.content.Context
+import android.os.Build
+import androidx.credentials.CredentialManager
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -65,50 +67,59 @@ class BitwardenApplication : Application(), SingletonImageLoader.Factory {
         // override the environmentRepository values.
         restrictionManager.initialize()
         environmentRepository.initialize()
-        // WebDAV 改造版：首次启动时把自己注册为系统凭据提供方，让 passkey 出现在系统选择器里。
-        ensureCredentialProviderRegistered()
+        // WebDAV 改造版：首次启动引导用户把 Bitwarden 启用为系统凭据提供方，
+        // 让 passkey 出现在系统选择器里（Android 12+ 禁止第三方 app 自行写 credential_service，
+        // 只能由用户在系统设置里手动开启，这里只负责跳转引导，且仅提示一次）。
+        promptCredentialProviderSetupIfNeeded()
     }
 
     /**
-     * WebDAV 改造版：把本应用注册为系统凭据提供方（passkey 选择器用）。
+     * WebDAV 改造版：引导用户把 Bitwarden 启用为系统凭据提供方（passkey 选择器用）。
      *
-     * 部分国产 ROM（如 HyperOS）的"密码和账号"设置页只改 autofill 首选服务，
-     * 不会把 Bitwarden 加入 passkey 凭据提供方白名单（Settings.Secure.credential_service），
-     * 导致网站注册/使用 passkey 时选择器里没有 Bitwarden。这里在启动时幂等地把自己
-     * 追加进该白名单：已在列表则跳过，不在则追加，保留系统原有条目。
-     *
-     * 需要 WRITE_SECURE_SETTINGS 权限（protectionLevel 含 development，
-     * debuggable 的 .dev 构建声明后由系统自动授予）。无权限、无该设置项或任何异常时
-     * 静默跳过，绝不影响应用启动。
+     * Android 12+ 起 credential_service 是 @hide 受保护设置项，第三方 app 无法自行读写，
+     * 唯一合规路径是用户在系统"凭据提供方"设置页手动开启。因此在首次启动时：
+     * 1) 用公开的 CredentialManager API 检测本应用凭据服务是否已启用；
+     * 2) 未启用则跳到系统凭据提供方设置页，让用户一键开启；
+     * 3) 用 SharedPreferences 记录已引导过，避免每次启动都跳设置页打扰用户。
+     * 任何异常都静默跳过，绝不影响应用启动。
      */
-    private fun ensureCredentialProviderRegistered() {
+    private fun promptCredentialProviderSetupIfNeeded() {
         try {
-            if (checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS) !=
-                PackageManager.PERMISSION_GRANTED
-            ) {
-                Timber.d("WRITE_SECURE_SETTINGS not granted; skip credential provider registration")
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                Timber.d("Credential provider settings need Android 14+; skip prompt")
                 return
             }
 
-            val component = "$packageName/$CREDENTIAL_PROVIDER_SERVICE_CLASS"
-            val current = Settings.Secure.getString(contentResolver, CREDENTIAL_SERVICE_KEY)
-            if (current?.split(':')?.contains(component) == true) {
-                Timber.d("Already registered as credential provider: $component")
+            val prefs = getSharedPreferences(CREDENTIAL_SETUP_PREFS, Context.MODE_PRIVATE)
+            if (prefs.getBoolean(KEY_CREDENTIAL_SETUP_PROMPTED, false)) {
+                Timber.d("Credential provider setup already prompted; skip")
                 return
             }
 
-            val updated =
-                if (current.isNullOrBlank()) {
-                    component
-                } else {
-                    "$current:$component"
-                }
-            Settings.Secure.putString(contentResolver, CREDENTIAL_SERVICE_KEY, updated)
-            Timber.d("Registered as credential provider: $component")
+            // 已启用则不打扰用户，只记下标记。
+            if (isBitwardenCredentialProviderEnabled()) {
+                Timber.d("Already enabled as credential provider; skip prompt")
+                prefs.edit().putBoolean(KEY_CREDENTIAL_SETUP_PROMPTED, true).apply()
+                return
+            }
+
+            // 未启用：跳到系统凭据提供方设置页，让用户手动开启 Bitwarden。
+            CredentialManager.create(this).createSettingsPendingIntent().send()
+            prefs.edit().putBoolean(KEY_CREDENTIAL_SETUP_PROMPTED, true).apply()
+            Timber.d("Opened credential provider settings to prompt manual enablement")
         } catch (e: Exception) {
-            // 系统定制差异、权限被撤销等情况下绝不能让 app 启动崩溃。
-            Timber.w(e, "Failed to register as credential provider")
+            // 部分 ROM 无该设置页或权限受限时绝不能让 app 启动崩溃。
+            Timber.w(e, "Failed to prompt credential provider setup")
         }
+    }
+
+    /**
+     * 通过 framework 公开 API 判断本应用的凭据提供方服务是否已为当前用户启用。
+     */
+    private fun isBitwardenCredentialProviderEnabled(): Boolean {
+        val component = ComponentName(this, CREDENTIAL_PROVIDER_SERVICE_CLASS)
+        val frameworkManager = getSystemService(android.credentials.CredentialManager::class.java)
+        return frameworkManager?.isEnabledCredentialProviderService(component) == true
     }
 
     override fun onLowMemory() {
@@ -119,7 +130,8 @@ class BitwardenApplication : Application(), SingletonImageLoader.Factory {
     override fun newImageLoader(context: PlatformContext): ImageLoader = imageLoader.get()
 
     companion object {
-        private const val CREDENTIAL_SERVICE_KEY = "credential_service"
+        private const val CREDENTIAL_SETUP_PREFS = "credential_setup"
+        private const val KEY_CREDENTIAL_SETUP_PROMPTED = "setup_prompted"
         private const val CREDENTIAL_PROVIDER_SERVICE_CLASS =
             "com.x8bit.bitwarden.Autofill.CredentialProviderService"
     }
