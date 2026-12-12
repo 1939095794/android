@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: webdav-build-android
+  group: webdav-build-android-v2
   cancel-in-progress: false
 
 jobs:
