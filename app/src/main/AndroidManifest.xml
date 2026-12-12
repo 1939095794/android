@@ -18,6 +18,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.READ_USER_DICTIONARY" />
+    <!-- WebDAV 改造版：允许启动时把自己注册为系统凭据提供方（passkey 选择器用）。
+         development 级别权限，debuggable 构建（.dev）可自动获得；无权限时代码静默跳过。 -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
     <!-- Protect access to AuthenticatorBridgeService using this custom permission.
 
     Note that each build type uses a different value for knownCerts.
