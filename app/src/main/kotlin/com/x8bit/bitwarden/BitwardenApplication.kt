@@ -17,6 +17,8 @@ import com.x8bit.bitwarden.data.platform.manager.LogsManager
 import com.x8bit.bitwarden.data.platform.manager.event.OrganizationEventManager
 import com.x8bit.bitwarden.data.platform.manager.network.NetworkConfigManager
 import com.x8bit.bitwarden.data.platform.manager.restriction.RestrictionManager
+import com.x8bit.bitwarden.data.platform.manager.update.UpdateCheckWorker
+import com.x8bit.bitwarden.data.platform.manager.update.UpdateManager
 import com.x8bit.bitwarden.data.platform.repository.EnvironmentRepository
 import dagger.Lazy
 import dagger.hilt.android.HiltAndroidApp
@@ -61,6 +63,10 @@ class BitwardenApplication : Application(), SingletonImageLoader.Factory {
     @Inject
     lateinit var imageLoader: Lazy<ImageLoader>
 
+    /** WebDAV 自动更新：供无构造函数注入的 WorkManager Worker 使用。 */
+    @Inject
+    lateinit var updateManager: UpdateManager
+
     override fun onCreate() {
         super.onCreate()
         // These must be initialized in order to ensure that the restrictionManager does not
@@ -71,6 +77,8 @@ class BitwardenApplication : Application(), SingletonImageLoader.Factory {
         // 让 passkey 出现在系统选择器里（Android 12+ 禁止第三方 app 自行写 credential_service，
         // 只能由用户在系统设置里手动开启，这里只负责跳转引导，且仅提示一次）。
         promptCredentialProviderSetupIfNeeded()
+        // WebDAV 自动更新：每 24h 检查一次 GitHub Release（失败静默，不影响启动）。
+        UpdateCheckWorker.enqueue(this)
     }
 
     /**

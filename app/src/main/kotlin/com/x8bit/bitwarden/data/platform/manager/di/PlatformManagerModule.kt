@@ -17,6 +17,7 @@ import com.bitwarden.data.manager.NativeLibraryManager
 import com.bitwarden.data.repository.ServerConfigRepository
 import com.bitwarden.network.BitwardenServiceClient
 import com.bitwarden.network.model.BitwardenServiceClientConfig
+import com.bitwarden.network.service.DownloadService
 import com.bitwarden.network.service.EventService
 import com.bitwarden.network.service.PushService
 import com.x8bit.bitwarden.data.auth.datasource.disk.AuthDiskSource
@@ -96,6 +97,8 @@ import com.x8bit.bitwarden.data.platform.manager.sdk.SdkRepositoryFactory
 import com.x8bit.bitwarden.data.platform.manager.sdk.SdkRepositoryFactoryImpl
 import com.x8bit.bitwarden.data.platform.manager.sdk.log.SdkLoggerFactory
 import com.x8bit.bitwarden.data.platform.manager.sdk.log.SdkLoggerFactoryImpl
+import com.x8bit.bitwarden.data.platform.manager.update.UpdateManager
+import com.x8bit.bitwarden.data.platform.manager.update.UpdateManagerImpl
 import com.x8bit.bitwarden.data.platform.processor.AuthenticatorBridgeProcessor
 import com.x8bit.bitwarden.data.platform.processor.AuthenticatorBridgeProcessorImpl
 import com.x8bit.bitwarden.data.platform.repository.AuthenticatorBridgeRepository
@@ -550,5 +553,19 @@ object PlatformManagerModule {
     ): KeyRotationManager = KeyRotationManagerImpl(
         authDiskSource = authDiskSource,
         vaultSdkSource = vaultSdkSource,
+    )
+
+    @Provides
+    @Singleton
+    fun provideUpdateManager(
+        @ApplicationContext context: Context,
+        downloadService: DownloadService,
+        json: Json,
+        dispatcherManager: DispatcherManager,
+    ): UpdateManager = UpdateManagerImpl(
+        context = context,
+        downloadService = downloadService,
+        jsonParser = json,
+        dispatcherManager = dispatcherManager,
     )
 }

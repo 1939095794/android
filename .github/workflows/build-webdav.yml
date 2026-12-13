@@ -59,7 +59,7 @@ jobs:
           ls -la "$M2/com/bitwarden/sdk-android/LOCAL/" | head
 
       - name: Build debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace -PwebdavBuildNumber=${{ github.run_number }}
 
       - name: Verify APK
         run: |
@@ -96,6 +96,31 @@ jobs:
       - name: Show files
         run: ls -la out
 
+      # 生成机器可读版本清单，供 app 内检查更新与校验下载
+      - name: Generate version manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          PUB="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          APK="$(find out -name '*.apk' | head -1)"
+          SHA="$(sha256sum "$APK" | awk '{print $1}')"
+          SIZE="$(stat -c %s "$APK")"
+          cat > out/android-version.json <<EOF
+          {
+            "schemaVersion": 1,
+            "product": "android",
+            "buildNumber": ${{ github.run_number }},
+            "versionName": "2026.11.0",
+            "publishedAt": "$PUB",
+            "commit": "${{ github.sha }}",
+            "notes": "WebDAV 版自动构建更新",
+            "assets": [
+              { "name": "$(basename "$APK")", "sha256": "$SHA", "size": $SIZE }
+            ]
+          }
+          EOF
+          echo '=== android-version.json ==='; cat out/android-version.json
+
       - name: Create or update release
         uses: softprops/action-gh-release@v2
         with:
@@ -106,7 +131,9 @@ jobs:
 
             - 提交：${{ github.sha }}
             - 运行：#${{ github.run_number }}
-          files: out/*.apk
+          files: |
+            out/*.apk
+            out/android-version.json
           prerelease: false
           make_latest: true
           overwrite_files: true

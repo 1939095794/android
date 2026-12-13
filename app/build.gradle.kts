@@ -86,6 +86,14 @@ configure<ApplicationExtension> {
             name = "SDK_VERSION",
             value = "\"${libs.versions.bitwardenSdk.get()}\"",
         )
+        // WebDAV 自动更新：把 CI 的 github.run_number 作为单调递增 buildNumber 注入客户端，
+        // 代码里用 BuildConfig.WEBDAV_BUILD_NUMBER（字符串，转 Int 比较）与远端 version.json 比较。
+        // CI 传 -PwebdavBuildNumber=${{ github.run_number }}；本地/未传时占位默认 "0"。
+        buildConfigField(
+            type = "String",
+            name = "WEBDAV_BUILD_NUMBER",
+            value = "\"${project.findProperty("webdavBuildNumber") ?: "0"}\"",
+        )
     }
 
     androidResources {

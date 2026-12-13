@@ -1,11 +1,13 @@
 package com.x8bit.bitwarden.ui.platform.feature.settings
 
 import app.cash.turbine.test
+import com.bitwarden.core.data.manager.toast.ToastManager
 import com.bitwarden.ui.platform.base.BaseViewModelTest
 import com.x8bit.bitwarden.data.billing.manager.PremiumStateManager
 import com.x8bit.bitwarden.data.platform.manager.FirstTimeActionManager
 import com.x8bit.bitwarden.data.platform.manager.SpecialCircumstanceManager
 import com.x8bit.bitwarden.data.platform.manager.model.SpecialCircumstance
+import com.x8bit.bitwarden.data.platform.manager.update.UpdateManager
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
@@ -46,6 +48,8 @@ class SettingsViewModelTest : BaseViewModelTest() {
         every { isSelfHostedFlow } returns mutableIsSelfHostedFlow
         every { shouldShowPlanBadgeFlow } returns mutableShouldShowPlanBadgeFlow
     }
+    private val updateManager: UpdateManager = mockk(relaxed = true)
+    private val toastManager: ToastManager = mockk(relaxed = true)
 
     @Test
     fun `on CloseClick should emit NavigateBack`() = runTest {
@@ -398,6 +402,8 @@ class SettingsViewModelTest : BaseViewModelTest() {
         firstTimeActionManager = firstTimeManager,
         specialCircumstanceManager = specialCircumstanceManager,
         premiumStateManager = premiumStateManager,
+        updateManager = updateManager,
+        toastManager = toastManager,
     )
 }
 
@@ -408,4 +414,7 @@ private val DEFAULT_STATE = SettingsState(
     vaultCount = 0,
     showPlanBadge = false,
     isPlanRowEligible = false,
+    isCheckingForUpdate = false,
+    isDownloading = false,
+    updateInfo = null,
 )

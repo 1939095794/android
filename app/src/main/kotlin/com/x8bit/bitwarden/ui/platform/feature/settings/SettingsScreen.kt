@@ -1,5 +1,10 @@
 package com.x8bit.bitwarden.ui.platform.feature.settings
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -27,6 +33,8 @@ import com.bitwarden.ui.platform.components.appbar.BitwardenMediumTopAppBar
 import com.bitwarden.ui.platform.components.appbar.NavigationIcon
 import com.bitwarden.ui.platform.components.button.model.BitwardenButtonData
 import com.bitwarden.ui.platform.components.card.BitwardenActionCard
+import com.bitwarden.ui.platform.components.dialog.BitwardenLoadingDialog
+import com.bitwarden.ui.platform.components.dialog.BitwardenTwoButtonDialog
 import com.bitwarden.ui.platform.components.icon.model.IconData
 import com.bitwarden.ui.platform.components.row.BitwardenPushRow
 import com.bitwarden.ui.platform.components.scaffold.BitwardenScaffold
@@ -57,8 +65,22 @@ fun SettingsScreen(
     intentManager: IntentManager = LocalIntentManager.current,
 ) {
     val state by viewModel.stateFlow.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val installPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) {
+        viewModel.trySendAction(SettingsAction.InstallPermissionResultReceive)
+    }
     EventsEffect(viewModel = viewModel) { event ->
         when (event) {
+            SettingsEvent.NavigateToInstallPermissionSettings -> {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${context.packageName}"),
+                )
+                installPermissionLauncher.launch(intent)
+            }
+
             SettingsEvent.NavigateBack -> onNavigateBack()
             SettingsEvent.NavigateAbout -> onNavigateToAbout()
             SettingsEvent.NavigateAccountSecurity -> onNavigateToAccountSecurity()
@@ -156,5 +178,39 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(height = 16.dp))
             Spacer(modifier = Modifier.navigationBarsPadding())
         }
+    }
+
+    state.updateInfo?.let { info ->
+        BitwardenTwoButtonDialog(
+            title = stringResource(id = BitwardenString.webdav_update_available),
+            message = stringResource(
+                id = BitwardenString.webdav_update_message,
+                info.versionName,
+                info.notes,
+            ),
+            confirmButtonText = stringResource(id = BitwardenString.webdav_update_now),
+            dismissButtonText = stringResource(id = BitwardenString.cancel),
+            onConfirmClick = {
+                viewModel.trySendAction(SettingsAction.ConfirmUpdateClick)
+            },
+            onDismissClick = {
+                viewModel.trySendAction(SettingsAction.DismissUpdateDialogClick)
+            },
+            onDismissRequest = {
+                viewModel.trySendAction(SettingsAction.DismissUpdateDialogClick)
+            },
+        )
+    }
+
+    if (state.isCheckingForUpdate) {
+        BitwardenLoadingDialog(
+            text = stringResource(id = BitwardenString.webdav_checking_for_update),
+        )
+    }
+
+    if (state.isDownloading) {
+        BitwardenLoadingDialog(
+            text = stringResource(id = BitwardenString.webdav_downloading_update),
+        )
     }
 }

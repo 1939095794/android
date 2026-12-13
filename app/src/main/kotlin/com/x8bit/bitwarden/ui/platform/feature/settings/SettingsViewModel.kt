@@ -2,6 +2,7 @@ package com.x8bit.bitwarden.ui.platform.feature.settings
 
 import androidx.annotation.DrawableRes
 import androidx.lifecycle.viewModelScope
+import com.bitwarden.core.data.manager.toast.ToastManager
 import com.bitwarden.ui.platform.base.BaseViewModel
 import com.bitwarden.ui.platform.base.DeferredBackgroundEvent
 import com.bitwarden.ui.platform.resource.BitwardenDrawable
@@ -13,6 +14,9 @@ import com.x8bit.bitwarden.data.billing.manager.UPGRADED_TO_PREMIUM_LEARN_MORE_U
 import com.x8bit.bitwarden.data.platform.manager.FirstTimeActionManager
 import com.x8bit.bitwarden.data.platform.manager.SpecialCircumstanceManager
 import com.x8bit.bitwarden.data.platform.manager.model.SpecialCircumstance
+import com.x8bit.bitwarden.data.platform.manager.update.AppUpdateInfo
+import com.x8bit.bitwarden.data.platform.manager.update.UpdateInstallResult
+import com.x8bit.bitwarden.data.platform.manager.update.UpdateManager
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
@@ -24,6 +28,7 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 /**
  * View model for the settings screen.
@@ -34,9 +39,12 @@ class SettingsViewModel @AssistedInject constructor(
     specialCircumstanceManager: SpecialCircumstanceManager,
     firstTimeActionManager: FirstTimeActionManager,
     private val premiumStateManager: PremiumStateManager,
+    private val updateManager: UpdateManager,
+    private val toastManager: ToastManager,
 ) : BaseViewModel<SettingsState, SettingsEvent, SettingsAction>(
     initialState = SettingsState(
         isPreAuth = isPreAuth,
+        isCheckingForUpdate = false,
         securityCount = firstTimeActionManager.allSecuritySettingsBadgeCountFlow.value,
         autoFillCount = firstTimeActionManager.allAutofillSettingsBadgeCountFlow.value,
         vaultCount = firstTimeActionManager.allVaultSettingsBadgeCountFlow.value,
@@ -109,6 +117,10 @@ class SettingsViewModel @AssistedInject constructor(
     override fun handleAction(action: SettingsAction): Unit = when (action) {
         is SettingsAction.CloseClick -> handleCloseClick()
         is SettingsAction.SettingsClick -> handleSettingsClick(action)
+        SettingsAction.CheckForUpdateClick -> handleCheckForUpdate()
+        SettingsAction.ConfirmUpdateClick -> handleConfirmUpdate()
+        SettingsAction.DismissUpdateDialogClick -> handleDismissUpdateDialog()
+        SettingsAction.InstallPermissionResultReceive -> handleInstallPermissionResult()
         SettingsAction.UpgradedToPremiumCardClick -> handleUpgradedToPremiumCardClick()
         SettingsAction.UpgradedToPremiumCardDismiss -> handleUpgradedToPremiumCardDismiss()
         is SettingsAction.Internal.SettingsNotificationCountUpdate -> {
@@ -209,6 +221,71 @@ class SettingsViewModel @AssistedInject constructor(
             Settings.SYSTEM_CREDENTIALS -> {
                 sendEvent(SettingsEvent.NavigateSystemCredentials)
             }
+
+            Settings.CHECK_FOR_UPDATE -> {
+                sendAction(SettingsAction.CheckForUpdateClick)
+            }
+        }
+    }
+
+    private fun handleCheckForUpdate() {
+        viewModelScope.launch {
+            mutableStateFlow.update { it.copy(isCheckingForUpdate = true) }
+            try {
+                val info = updateManager.checkForUpdate()
+                if (info == null) {
+                    toastManager.show(messageId = BitwardenString.webdav_already_latest)
+                } else {
+                    mutableStateFlow.update { it.copy(updateInfo = info) }
+                }
+            } catch (e: Exception) {
+                toastManager.show(messageId = BitwardenString.webdav_update_check_failed)
+            } finally {
+                mutableStateFlow.update { it.copy(isCheckingForUpdate = false) }
+            }
+        }
+    }
+
+    private fun handleConfirmUpdate() {
+        val info = mutableStateFlow.value.updateInfo ?: return
+        viewModelScope.launch {
+            mutableStateFlow.update { it.copy(isDownloading = true, updateInfo = null) }
+            try {
+                when (updateManager.downloadAndInstall(info)) {
+                    UpdateInstallResult.Success -> Unit
+                    UpdateInstallResult.NeedInstallPermission -> {
+                        // Settings -> Check for update will retry the pending APK after the user
+                        // grants "install unknown apps" for this package.
+                        sendEvent(SettingsEvent.NavigateToInstallPermissionSettings)
+                    }
+                    is UpdateInstallResult.Failure -> {
+                        toastManager.show(messageId = BitwardenString.webdav_update_install_failed)
+                    }
+                }
+            } catch (e: Exception) {
+                toastManager.show(messageId = BitwardenString.webdav_update_install_failed)
+            } finally {
+                mutableStateFlow.update { it.copy(isDownloading = false) }
+            }
+        }
+    }
+
+    private fun handleDismissUpdateDialog() {
+        mutableStateFlow.update { it.copy(updateInfo = null) }
+    }
+
+    /**
+     * Called when the user returns from the system "install unknown apps" settings screen;
+     * retries installing the APK that was downloaded before the permission prompt.
+     */
+    private fun handleInstallPermissionResult() {
+        if (updateManager.canRequestPackageInstalls()) {
+            viewModelScope.launch {
+                val result = updateManager.installPendingApk()
+                if (result is UpdateInstallResult.Failure) {
+                    toastManager.show(messageId = BitwardenString.webdav_update_install_failed)
+                }
+            }
         }
     }
 }
@@ -225,6 +302,9 @@ data class SettingsState(
     private val isPlanRowEligible: Boolean,
     private val isSelfHosted: Boolean = false,
     private val isUpgradedToPremiumCardEligible: Boolean = false,
+    val isCheckingForUpdate: Boolean = false,
+    val isDownloading: Boolean = false,
+    val updateInfo: AppUpdateInfo? = null,
 ) {
     val shouldShowCloseButton: Boolean = isPreAuth
 
@@ -255,6 +335,7 @@ data class SettingsState(
                 Settings.OTHER -> true
                 Settings.ABOUT -> true
                 Settings.SYSTEM_CREDENTIALS -> true
+                Settings.CHECK_FOR_UPDATE -> true
             }
         }
         .toImmutableList()
@@ -327,6 +408,12 @@ sealed class SettingsEvent {
     data class NavigateToUrl(
         val url: String,
     ) : SettingsEvent()
+
+    /**
+     * Open the system "install unknown apps" settings for this package so the user can grant
+     * the permission required to install the downloaded APK.
+     */
+    data object NavigateToInstallPermissionSettings : SettingsEvent()
 }
 
 /**
@@ -344,6 +431,26 @@ sealed class SettingsAction {
     data class SettingsClick(
         val settings: Settings,
     ) : SettingsAction()
+
+    /**
+     * User clicked the "Check for update" settings row.
+     */
+    data object CheckForUpdateClick : SettingsAction()
+
+    /**
+     * User confirmed downloading and installing the available update.
+     */
+    data object ConfirmUpdateClick : SettingsAction()
+
+    /**
+     * User dismissed the update-available dialog.
+     */
+    data object DismissUpdateDialogClick : SettingsAction()
+
+    /**
+     * The user returned from the system "install unknown apps" settings screen.
+     */
+    data object InstallPermissionResultReceive : SettingsAction()
 
     /**
      * User clicked the "Learn more" CTA on the "Upgraded to Premium" action card.
@@ -443,5 +550,10 @@ enum class Settings(
         text = BitwardenString.system_credentials_title.asText(),
         vectorIconRes = BitwardenDrawable.ic_locked,
         testTag = "SystemCredentialsSettingsButton",
+    ),
+    CHECK_FOR_UPDATE(
+        text = BitwardenString.webdav_check_for_update.asText(),
+        vectorIconRes = BitwardenDrawable.ic_download,
+        testTag = "CheckForUpdateSettingsButton",
     ),
 }
