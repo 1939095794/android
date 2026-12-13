@@ -39,6 +39,8 @@ import com.x8bit.bitwarden.ui.platform.feature.settings.other.navigateToOther
 import com.x8bit.bitwarden.ui.platform.feature.settings.other.navigateToPreAuthOther
 import com.x8bit.bitwarden.ui.platform.feature.settings.other.otherDestination
 import com.x8bit.bitwarden.ui.platform.feature.settings.other.preAuthOtherDestination
+import com.x8bit.bitwarden.ui.platform.feature.settings.systemcredentials.navigateToSystemCredentials
+import com.x8bit.bitwarden.ui.platform.feature.settings.systemcredentials.systemCredentialsDestination
 import com.x8bit.bitwarden.ui.platform.feature.settings.vault.navigateToVaultSettings
 import com.x8bit.bitwarden.ui.platform.feature.settings.vault.vaultSettingsDestination
 import com.x8bit.bitwarden.ui.vault.feature.importitems.importItemsDestination
@@ -76,6 +78,7 @@ fun EntryProviderScope<SettingsGraph>.settingsDestinations(
             onNavigateToOther = { navigationController.navigateToOther() },
             onNavigateToVault = { navigationController.navigateToVaultSettings() },
             onNavigateToPlan = { navigationController.navigateToPlan() },
+            onNavigateToSystemCredentials = { navigationController.navigateToSystemCredentials() },
         )
     }
     aboutDestination(
@@ -121,6 +124,9 @@ fun EntryProviderScope<SettingsGraph>.settingsDestinations(
         onNavigateBack = { navigationController.navigateBack() },
         onNavigateToUpgradedToPremium = onNavigateToUpgradedToPremium,
     )
+    systemCredentialsDestination(
+        onNavigateBack = { navigationController.navigateBack() },
+    )
 }
 
 /**
@@ -150,6 +156,7 @@ fun EntryProviderScope<AuthGraph>.preAuthSettingsDestination(
                         onNavigateToAutoFill = { /* no-op */ },
                         onNavigateToVault = { /* no-op */ },
                         onNavigateToPlan = { /* no-op */ },
+                        onNavigateToSystemCredentials = { /* no-op */ },
                     )
                 }
                 preAuthAppearanceDestination(

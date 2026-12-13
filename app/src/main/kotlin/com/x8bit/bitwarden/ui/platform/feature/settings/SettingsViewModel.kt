@@ -205,6 +205,10 @@ class SettingsViewModel @AssistedInject constructor(
             Settings.ABOUT -> {
                 sendEvent(SettingsEvent.NavigateAbout)
             }
+
+            Settings.SYSTEM_CREDENTIALS -> {
+                sendEvent(SettingsEvent.NavigateSystemCredentials)
+            }
         }
     }
 }
@@ -250,6 +254,7 @@ data class SettingsState(
                 Settings.PLAN -> shouldShowPlanRow
                 Settings.OTHER -> true
                 Settings.ABOUT -> true
+                Settings.SYSTEM_CREDENTIALS -> true
             }
         }
         .toImmutableList()
@@ -310,6 +315,11 @@ sealed class SettingsEvent {
      * Navigate to the plan screen.
      */
     data object NavigatePlan : SettingsEvent()
+
+    /**
+     * Navigate to the system credentials help screen.
+     */
+    data object NavigateSystemCredentials : SettingsEvent()
 
     /**
      * Navigate the user to the given external [url].
@@ -428,5 +438,10 @@ enum class Settings(
         text = BitwardenString.about.asText(),
         vectorIconRes = BitwardenDrawable.ic_info_circle,
         testTag = "AboutSettingsButton",
+    ),
+    SYSTEM_CREDENTIALS(
+        text = BitwardenString.system_credentials_title.asText(),
+        vectorIconRes = BitwardenDrawable.ic_locked,
+        testTag = "SystemCredentialsSettingsButton",
     ),
 }

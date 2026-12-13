@@ -52,6 +52,7 @@ fun SettingsScreen(
     onNavigateToOther: () -> Unit,
     onNavigateToVault: () -> Unit,
     onNavigateToPlan: () -> Unit,
+    onNavigateToSystemCredentials: () -> Unit,
     viewModel: SettingsViewModel,
     intentManager: IntentManager = LocalIntentManager.current,
 ) {
@@ -67,6 +68,7 @@ fun SettingsScreen(
             SettingsEvent.NavigateVault -> onNavigateToVault()
             SettingsEvent.NavigateAccountSecurityShortcut -> onNavigateToAccountSecurity()
             SettingsEvent.NavigatePlan -> onNavigateToPlan()
+            SettingsEvent.NavigateSystemCredentials -> onNavigateToSystemCredentials()
             is SettingsEvent.NavigateToUrl -> intentManager.launchUri(event.url.toUri())
         }
     }

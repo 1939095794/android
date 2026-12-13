@@ -1447,4 +1447,10 @@
     <string name="turn_on_in_x">Turn on in %1$s</string>
     <string name="having_trouble_get_help">Having trouble? Get help</string>
     <string name="text_to_share_required">要分享的文本（必填）</string>
+    <string name="system_credentials_title">本机通行密钥</string>
+    <string name="system_credentials_intro">在部分设备（如小米 HyperOS）上，Bitwarden 需要在一个单独的系统设置中注册后，才会在为网站创建通行密钥时出现在选项里。请复制下面的命令，运行一次即可注册。</string>
+    <string name="system_credentials_steps">1. 用 USB 将设备连接到电脑，并开启 USB 调试。\n2. 复制下面的命令，在电脑的终端或 ADB shell 中运行。\n3. 重新打开网站，再次创建通行密钥——此时 Bitwarden 就会出现。</string>
+    <string name="system_credentials_enable_label">注册 Bitwarden 以创建通行密钥</string>
+    <string name="system_credentials_reset_label">恢复原始提供程序</string>
+    <string name="system_credentials_reset_hint">复制并运行此命令可撤销更改，恢复设备原有的凭据提供程序。</string>
 </resources>

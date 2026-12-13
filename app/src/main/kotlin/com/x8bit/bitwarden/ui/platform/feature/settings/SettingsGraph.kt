@@ -74,4 +74,10 @@ sealed class SettingsGraph : NavKey {
      */
     @Serializable
     data object PlanRoute : SettingsGraph()
+
+    /**
+     * The type-safe route for the system credentials help screen.
+     */
+    @Serializable
+    data object SystemCredentialsRoute : SettingsGraph()
 }

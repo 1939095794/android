@@ -50,6 +50,7 @@ class SettingsScreenTest : BitwardenComposeTest() {
                 onNavigateToPlan = {
                     haveCalledNavigateToPlan = true
                 },
+                onNavigateToSystemCredentials = { /* no-op */ },
             )
         }
     }
