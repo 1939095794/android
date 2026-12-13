@@ -223,7 +223,7 @@ class SettingsViewModel @AssistedInject constructor(
             }
 
             Settings.CHECK_FOR_UPDATE -> {
-                sendAction(SettingsAction.CheckForUpdateClick)
+                handleCheckForUpdate()
             }
         }
     }
