@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.Context
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.credentials.CredentialManager
 import coil3.ImageLoader
 import coil3.PlatformContext
@@ -76,9 +78,14 @@ class BitwardenApplication : Application(), SingletonImageLoader.Factory {
         // WebDAV 改造版：首次启动引导用户把 Bitwarden 启用为系统凭据提供方，
         // 让 passkey 出现在系统选择器里（Android 12+ 禁止第三方 app 自行写 credential_service，
         // 只能由用户在系统设置里手动开启，这里只负责跳转引导，且仅提示一次）。
-        promptCredentialProviderSetupIfNeeded()
-        // WebDAV 自动更新：每 24h 检查一次 GitHub Release（失败静默，不影响启动）。
-        UpdateCheckWorker.enqueue(this)
+        // UI 性能优化：这两项都延迟到首帧之后执行——isEnabledCredentialProviderService 是同步
+        // binder 调用、WorkManager enqueue 首次会触发 androidx.startup 初始化，放在 onCreate
+        // 主线程会拖慢冷启动。post 到主线程消息队列，Activity 首帧绘制完成后再跑。
+        Handler(Looper.getMainLooper()).post {
+            promptCredentialProviderSetupIfNeeded()
+            // WebDAV 自动更新：每 24h 检查一次 GitHub Release（失败静默，不影响启动）。
+            UpdateCheckWorker.enqueue(this)
+        }
     }
 
     /**

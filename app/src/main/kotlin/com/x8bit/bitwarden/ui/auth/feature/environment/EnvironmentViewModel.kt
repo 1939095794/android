@@ -32,6 +32,8 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
@@ -45,6 +47,7 @@ private const val KEY_STATE = "state"
  * View model for the self-hosted/custom environment screen.
  */
 @Suppress("TooManyFunctions")
+@OptIn(FlowPreview::class)
 @HiltViewModel
 class EnvironmentViewModel @Inject constructor(
     private val environmentRepository: EnvironmentRepository,
@@ -80,7 +83,11 @@ class EnvironmentViewModel @Inject constructor(
 ) {
 
     init {
+        // WebDAV 性能优化：savedStateHandle 写入会把整个 EnvironmentState 序列化进 Bundle，
+        // 打字时每个字符都触发一次拷贝，表单越长越卡。加 250ms 防抖，停止输入后再保存；
+        // SavedStateHandle 只是进程被杀后的恢复快照，短暂延迟不影响功能。
         stateFlow
+            .debounce(250L)
             .onEach { savedStateHandle[KEY_STATE] = it }
             .launchIn(viewModelScope)
     }

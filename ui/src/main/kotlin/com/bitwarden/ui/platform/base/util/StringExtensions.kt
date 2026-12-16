@@ -218,13 +218,15 @@ fun String.capitalize(locale: Locale = Locale.getDefault()): String =
  *
  * Example: áéíóů --> aeiou
  */
+// 性能：正则编译开销大，而搜索时每个 item 的每个字段都会调用 removeDiacritics，
+// 提到顶层单例，避免每次调用重新编译（行为完全不变）。
+private val COMBINING_DIACRITICAL_MARKS_REGEX = "\\p{InCombiningDiacriticalMarks}+".toRegex()
+
 fun String.removeDiacritics(): String =
-    "\\p{InCombiningDiacriticalMarks}+"
-        .toRegex()
-        .replace(
-            Normalizer.normalize(this, Normalizer.Form.NFKD),
-            "",
-        )
+    COMBINING_DIACRITICAL_MARKS_REGEX.replace(
+        Normalizer.normalize(this, Normalizer.Form.NFKD),
+        "",
+    )
 
 /**
  * If the given [String] is a valid URI, "https://" will be appended if it is not already present.
