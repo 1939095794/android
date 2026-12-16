@@ -80,6 +80,16 @@ fun SystemCredentialsScreen(
                     SystemCredentialsAction.CopyClick(SystemCredentialsCommand.RESET),
                 )
             },
+            onEnableHeiyuClick = {
+                viewModel.trySendAction(
+                    SystemCredentialsAction.CopyClick(SystemCredentialsCommand.ENABLE_HEIYU),
+                )
+            },
+            onResetHeiyuClick = {
+                viewModel.trySendAction(
+                    SystemCredentialsAction.CopyClick(SystemCredentialsCommand.RESET_HEIYU),
+                )
+            },
         )
     }
 }
@@ -89,6 +99,8 @@ fun SystemCredentialsScreen(
 private fun SystemCredentialsContent(
     onEnableClick: () -> Unit,
     onResetClick: () -> Unit,
+    onEnableHeiyuClick: () -> Unit,
+    onResetHeiyuClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier) {
@@ -169,6 +181,70 @@ private fun SystemCredentialsContent(
         CopyCommandRow(
             testTag = "CopySystemCredentialsResetCommand",
             onClick = onResetClick,
+            modifier = Modifier
+                .fillMaxWidth()
+                .standardHorizontalMargin(),
+        )
+
+        // 黑域（Brevent）执行指令版本：无需电脑，直接在手机端黑域 App 的"执行指令"里粘贴运行。
+        Spacer(modifier = Modifier.height(24.dp))
+        Text(
+            text = stringResource(BitwardenString.system_credentials_heiyu_enable_label),
+            style = BitwardenTheme.typography.titleSmall,
+            color = BitwardenTheme.colorScheme.text.primary,
+            modifier = Modifier
+                .fillMaxWidth()
+                .standardHorizontalMargin(),
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = stringResource(BitwardenString.system_credentials_heiyu_hint),
+            style = BitwardenTheme.typography.bodyMedium,
+            color = BitwardenTheme.colorScheme.text.primary,
+            modifier = Modifier
+                .fillMaxWidth()
+                .standardHorizontalMargin(),
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = SystemCredentialsCommand.ENABLE_HEIYU.command,
+            style = BitwardenTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+            color = BitwardenTheme.colorScheme.text.secondary,
+            modifier = Modifier
+                .fillMaxWidth()
+                .standardHorizontalMargin(),
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        CopyCommandRow(
+            testTag = "CopySystemCredentialsEnableHeiyuCommand",
+            onClick = onEnableHeiyuClick,
+            modifier = Modifier
+                .fillMaxWidth()
+                .standardHorizontalMargin(),
+        )
+
+        Spacer(modifier = Modifier.height(24.dp))
+        Text(
+            text = stringResource(BitwardenString.system_credentials_heiyu_reset_label),
+            style = BitwardenTheme.typography.titleSmall,
+            color = BitwardenTheme.colorScheme.text.primary,
+            modifier = Modifier
+                .fillMaxWidth()
+                .standardHorizontalMargin(),
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = SystemCredentialsCommand.RESET_HEIYU.command,
+            style = BitwardenTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+            color = BitwardenTheme.colorScheme.text.secondary,
+            modifier = Modifier
+                .fillMaxWidth()
+                .standardHorizontalMargin(),
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        CopyCommandRow(
+            testTag = "CopySystemCredentialsResetHeiyuCommand",
+            onClick = onResetHeiyuClick,
             modifier = Modifier
                 .fillMaxWidth()
                 .standardHorizontalMargin(),

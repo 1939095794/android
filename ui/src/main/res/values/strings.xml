@@ -1473,4 +1473,7 @@ Do you want to switch to this account?</string>
     <string name="system_credentials_enable_label">Register Bitwarden for passkey creation</string>
     <string name="system_credentials_reset_label">Restore original providers</string>
     <string name="system_credentials_reset_hint">Copy and run this command to undo the change and restore the device\'s original credential providers.</string>
+    <string name="system_credentials_heiyu_enable_label">Register Bitwarden (Brevent command)</string>
+    <string name="system_credentials_heiyu_hint">No computer needed: open the Brevent app, choose \"Execute command\", paste the command below, and run it once. Bitwarden will then appear when creating a passkey.</string>
+    <string name="system_credentials_heiyu_reset_label">Restore original providers (Brevent command)</string>
 </resources>

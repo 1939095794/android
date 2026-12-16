@@ -30,6 +30,25 @@ private const val ADB_COMMAND_RESET: String =
         "com.miui.contentcatcher/com.miui.credential.provider.XiaomiCredentialProviderService\"'"
 
 /**
+ * 黑域（Brevent）"执行指令"版本：黑域服务以 shell 身份运行指令（相当于 `sh <command>`），
+ * 因此去掉 `adb shell '...'` 外壳，直接给出可在手机端粘贴执行的纯 shell 脚本。
+ * 与电脑版逻辑完全一致（幂等追加），无需 USB 连接电脑。
+ */
+private const val HEIYU_COMMAND_ENABLE: String =
+    "P=com.x8bit.bitwarden.dev/com.x8bit.bitwarden.Autofill.CredentialProviderService; " +
+        "V=\$(settings get secure credential_service_primary); " +
+        "case \":\$V:\" in *\":\$P:\"*) echo ALREADY_ENABLED;; " +
+        "*) settings put secure credential_service_primary \"\$V:\$P\" && echo ADDED;; esac"
+
+/** 黑域版：还原原始凭据提供方列表。 */
+private const val HEIYU_COMMAND_RESET: String =
+    "settings put secure credential_service_primary " +
+        "\"com.google.android.gms/com.google.android.gms.auth.api.credentials.credman.service." +
+        "PasswordAndPasskeyService:" +
+        "com.miui.passwords/com.miui.passwords.credential.provider.XiaomiCredentialProviderService:" +
+        "com.miui.contentcatcher/com.miui.credential.provider.XiaomiCredentialProviderService\""
+
+/**
  * Models the ADB commands the user can copy from the system credentials screen.
  */
 enum class SystemCredentialsCommand(
@@ -37,6 +56,8 @@ enum class SystemCredentialsCommand(
 ) {
     ENABLE(command = ADB_COMMAND_ENABLE),
     RESET(command = ADB_COMMAND_RESET),
+    ENABLE_HEIYU(command = HEIYU_COMMAND_ENABLE),
+    RESET_HEIYU(command = HEIYU_COMMAND_RESET),
 }
 
 /**
