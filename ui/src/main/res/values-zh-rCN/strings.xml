@@ -1463,8 +1463,8 @@
     <string name="system_credentials_steps">1. 用 USB 将设备连接到电脑，并开启 USB 调试。\n2. 复制下面的命令，在电脑的终端或 ADB shell 中运行。\n3. 重新打开网站，再次创建通行密钥——此时 Bitwarden 就会出现。</string>
     <string name="system_credentials_enable_label">注册 Bitwarden 以创建通行密钥</string>
     <string name="system_credentials_reset_label">恢复原始提供程序</string>
-    <string name="system_credentials_reset_hint">复制并运行此命令可撤销更改，恢复设备原有的凭据提供程序。</string>
+    <string name="system_credentials_reset_hint">复制并运行此命令可撤销更改，从自动备份中恢复设备原有的凭据提供程序设置。</string>
     <string name="system_credentials_heiyu_enable_label">注册 Bitwarden 以创建通行密钥（黑域执行指令）</string>
-    <string name="system_credentials_heiyu_hint">无需电脑：打开黑域 App，选择「执行指令」，粘贴下面的命令运行一次即可。之后创建通行密钥时 Bitwarden 就会出现。</string>
+    <string name="system_credentials_heiyu_hint">无需电脑：打开黑域 App，选择「执行指令」，粘贴下面的命令运行一次即可。命令会同时把 Bitwarden 加入已启用列表并设为首选，还会自动备份原设置。输出 DONE 即成功，之后创建通行密钥时 Bitwarden 就会出现。</string>
     <string name="system_credentials_heiyu_reset_label">恢复原始提供程序（黑域执行指令）</string>
 </resources>

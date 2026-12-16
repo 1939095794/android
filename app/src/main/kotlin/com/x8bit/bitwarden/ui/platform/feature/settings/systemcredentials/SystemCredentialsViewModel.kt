@@ -8,45 +8,52 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 
 /**
- * The ADB command shown to the user to register Bitwarden as a system credential provider.
+ * The shell script (body) that registers Bitwarden as a system credential provider on OEM skins
+ * such as Xiaomi HyperOS.
  *
- * Some OEM skins (notably Xiaomi HyperOS) maintain a separate secure setting
- * `credential_service_primary` which decides who participates in passkey *creation*. Bitwarden can
- * read passkeys without being listed there, but it is skipped during creation unless added. The
- * command appends Bitwarden idempotently so repeated runs never duplicate the entry.
+ * Two secure settings matter for passkey creation:
+ *  - `credential_service` — the enabled-provider list. This is what actually decides which
+ *    providers appear in the system passkey selector. Bitwarden MUST be here.
+ *  - `credential_service_primary` — the preferred provider for creation. Set to Bitwarden alone.
+ *
+ * Older versions of this command only touched `credential_service_primary`, so Bitwarden was never
+ * in the enabled list and never showed up in the passkey selector. This version writes BOTH,
+ * appends Bitwarden to the enabled list idempotently, and backs up both original values to
+ * dedicated keys so [ADB_COMMAND_RESET] / [HEIYU_COMMAND_RESET] can restore them exactly.
+ *
+ * `${E:+$E:}` avoids a leading colon / "null:" when the original value is empty or absent.
  */
-private const val ADB_COMMAND_ENABLE: String =
-    "adb shell 'P=com.x8bit.bitwarden.dev/com.x8bit.bitwarden.Autofill.CredentialProviderService; " +
-        "V=\$(settings get secure credential_service_primary); " +
-        "case \":\$V:\" in *\":\$P:\"*) echo ALREADY_ENABLED;; " +
-        "*) settings put secure credential_service_primary \"\$V:\$P\" && echo ADDED;; esac'"
+private const val REGISTER_SCRIPT: String =
+    "E=\$(settings get secure credential_service); " +
+        "if [ \"\$E\" = null ]; then E=\"\"; fi; " +
+        "R=\$(settings get secure credential_service_primary); " +
+        "P=com.x8bit.bitwarden.dev/com.x8bit.bitwarden.Autofill.CredentialProviderService; " +
+        "settings put secure bitwarden_cred_restore_service \"\$E\"; " +
+        "settings put secure bitwarden_cred_restore_primary \"\$R\"; " +
+        "case \":\$E:\" in *\":\$P:\"*) ;; " +
+        "*) settings put secure credential_service \"\${E:+\$E:}\$P\";; esac; " +
+        "settings put secure credential_service_primary \"\$P\"; " +
+        "echo DONE"
 
-/** Restores the original Xiaomi provider list, removing Bitwarden again. */
-private const val ADB_COMMAND_RESET: String =
-    "adb shell 'settings put secure credential_service_primary " +
-        "\"com.google.android.gms/com.google.android.gms.auth.api.credentials.credman.service." +
-        "PasswordAndPasskeyService:" +
-        "com.miui.passwords/com.miui.passwords.credential.provider.XiaomiCredentialProviderService:" +
-        "com.miui.contentcatcher/com.miui.credential.provider.XiaomiCredentialProviderService\"'"
+/** Resets both settings from the backups taken by [REGISTER_SCRIPT]. */
+private const val RESET_SCRIPT: String =
+    "settings put secure credential_service " +
+        "\"\$(settings get secure bitwarden_cred_restore_service)\"; " +
+        "settings put secure credential_service_primary " +
+        "\"\$(settings get secure bitwarden_cred_restore_primary)\"; " +
+        "echo RESET"
+
+/** ADB version: wrapped in `adb shell '...'` for running from a computer. */
+private const val ADB_COMMAND_ENABLE: String = "adb shell '$REGISTER_SCRIPT'"
+private const val ADB_COMMAND_RESET: String = "adb shell '$RESET_SCRIPT'"
 
 /**
  * 黑域（Brevent）"执行指令"版本：黑域服务以 shell 身份运行指令（相当于 `sh <command>`），
  * 因此去掉 `adb shell '...'` 外壳，直接给出可在手机端粘贴执行的纯 shell 脚本。
- * 与电脑版逻辑完全一致（幂等追加），无需 USB 连接电脑。
+ * 逻辑与电脑版完全一致：同时写 credential_service 与 credential_service_primary、自动备份原值。
  */
-private const val HEIYU_COMMAND_ENABLE: String =
-    "P=com.x8bit.bitwarden.dev/com.x8bit.bitwarden.Autofill.CredentialProviderService; " +
-        "V=\$(settings get secure credential_service_primary); " +
-        "case \":\$V:\" in *\":\$P:\"*) echo ALREADY_ENABLED;; " +
-        "*) settings put secure credential_service_primary \"\$V:\$P\" && echo ADDED;; esac"
-
-/** 黑域版：还原原始凭据提供方列表。 */
-private const val HEIYU_COMMAND_RESET: String =
-    "settings put secure credential_service_primary " +
-        "\"com.google.android.gms/com.google.android.gms.auth.api.credentials.credman.service." +
-        "PasswordAndPasskeyService:" +
-        "com.miui.passwords/com.miui.passwords.credential.provider.XiaomiCredentialProviderService:" +
-        "com.miui.contentcatcher/com.miui.credential.provider.XiaomiCredentialProviderService\""
+private const val HEIYU_COMMAND_ENABLE: String = REGISTER_SCRIPT
+private const val HEIYU_COMMAND_RESET: String = RESET_SCRIPT
 
 /**
  * Models the ADB commands the user can copy from the system credentials screen.
