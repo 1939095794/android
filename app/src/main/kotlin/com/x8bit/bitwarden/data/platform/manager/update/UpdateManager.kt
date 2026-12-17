@@ -19,12 +19,30 @@ interface UpdateManager {
 
     /**
      * Probes the configured mirror prefixes, downloads the APK through the fastest working
-     * route, verifies its SHA-256 and, when the "install unknown apps" permission is granted,
+     * route (using segmented / resumable downloads with a dedicated, timeout-safe client),
+     * verifies its SHA-256 and, when the "install unknown apps" permission is granted,
      * starts the package installer.
+     *
+     * Progress is reported through [onProgress] and mirrored to [UpdateProgressManager] so a
+     * foreground worker and the UI can observe the same download.
      *
      * Never installs a file whose checksum does not match the metadata.
      */
-    suspend fun downloadAndInstall(info: AppUpdateInfo): UpdateInstallResult
+    suspend fun downloadAndInstall(
+        info: AppUpdateInfo,
+        onProgress: (DownloadProgress) -> Unit = {},
+    ): UpdateInstallResult
+
+    /**
+     * Enqueues a background (WorkManager) download for [info]. The UI observes progress and the
+     * final [UpdateInstallResult] through [UpdateProgressManager].
+     */
+    fun enqueueBackgroundDownload(info: AppUpdateInfo)
+
+    /**
+     * Cancels any queued/running background download.
+     */
+    fun cancelBackgroundDownload()
 
     /**
      * Retries installing an APK that was already downloaded and verified by
@@ -37,6 +55,19 @@ interface UpdateManager {
      */
     fun canRequestPackageInstalls(): Boolean
 }
+
+/**
+ * Snapshot of an in-progress APK download.
+ *
+ * @property bytesDownloaded number of bytes written so far.
+ * @property totalBytes expected total size (from `android-version.json`), or `-1` if unknown.
+ * @property percent progress percentage in `0..100`.
+ */
+data class DownloadProgress(
+    val bytesDownloaded: Long,
+    val totalBytes: Long,
+    val percent: Int,
+)
 
 /**
  * Metadata for an available update, derived from `android-version.json` plus the resolved asset.

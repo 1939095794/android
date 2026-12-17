@@ -13,7 +13,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
@@ -209,8 +212,38 @@ fun SettingsScreen(
     }
 
     if (state.isDownloading) {
-        BitwardenLoadingDialog(
-            text = stringResource(id = BitwardenString.webdav_downloading_update),
+        val percent = state.downloadProgress?.percent ?: 0
+        AlertDialog(
+            onDismissRequest = {},
+            confirmButton = {},
+            title = {
+                Text(
+                    text = stringResource(id = BitwardenString.webdav_downloading_update),
+                    style = BitwardenTheme.typography.headlineSmall,
+                    color = BitwardenTheme.colorScheme.text.primary,
+                )
+            },
+            text = {
+                Column {
+                    Text(
+                        text = stringResource(
+                            id = BitwardenString.webdav_download_progress,
+                            percent,
+                        ),
+                        style = BitwardenTheme.typography.bodyMedium,
+                        color = BitwardenTheme.colorScheme.text.primary,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    LinearProgressIndicator(
+                        progress = { percent / 100f },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            shape = BitwardenTheme.shapes.dialog,
+            containerColor = BitwardenTheme.colorScheme.background.primary,
+            titleContentColor = BitwardenTheme.colorScheme.text.primary,
+            textContentColor = BitwardenTheme.colorScheme.text.primary,
         )
     }
 }

@@ -7,7 +7,9 @@ import com.x8bit.bitwarden.data.billing.manager.PremiumStateManager
 import com.x8bit.bitwarden.data.platform.manager.FirstTimeActionManager
 import com.x8bit.bitwarden.data.platform.manager.SpecialCircumstanceManager
 import com.x8bit.bitwarden.data.platform.manager.model.SpecialCircumstance
+import com.x8bit.bitwarden.data.platform.manager.update.UpdateDownloadState
 import com.x8bit.bitwarden.data.platform.manager.update.UpdateManager
+import com.x8bit.bitwarden.data.platform.manager.update.UpdateProgressManager
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
@@ -49,6 +51,9 @@ class SettingsViewModelTest : BaseViewModelTest() {
         every { shouldShowPlanBadgeFlow } returns mutableShouldShowPlanBadgeFlow
     }
     private val updateManager: UpdateManager = mockk(relaxed = true)
+    private val progressManager: UpdateProgressManager = mockk(relaxed = true) {
+        every { stateFlow } returns MutableStateFlow(UpdateDownloadState())
+    }
     private val toastManager: ToastManager = mockk(relaxed = true)
 
     @Test
@@ -403,6 +408,7 @@ class SettingsViewModelTest : BaseViewModelTest() {
         specialCircumstanceManager = specialCircumstanceManager,
         premiumStateManager = premiumStateManager,
         updateManager = updateManager,
+        progressManager = progressManager,
         toastManager = toastManager,
     )
 }

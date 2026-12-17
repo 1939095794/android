@@ -15,8 +15,11 @@ import com.x8bit.bitwarden.data.platform.manager.FirstTimeActionManager
 import com.x8bit.bitwarden.data.platform.manager.SpecialCircumstanceManager
 import com.x8bit.bitwarden.data.platform.manager.model.SpecialCircumstance
 import com.x8bit.bitwarden.data.platform.manager.update.AppUpdateInfo
+import com.x8bit.bitwarden.data.platform.manager.update.DownloadProgress
+import com.x8bit.bitwarden.data.platform.manager.update.UpdateDownloadState
 import com.x8bit.bitwarden.data.platform.manager.update.UpdateInstallResult
 import com.x8bit.bitwarden.data.platform.manager.update.UpdateManager
+import com.x8bit.bitwarden.data.platform.manager.update.UpdateProgressManager
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
@@ -40,6 +43,7 @@ class SettingsViewModel @AssistedInject constructor(
     firstTimeActionManager: FirstTimeActionManager,
     private val premiumStateManager: PremiumStateManager,
     private val updateManager: UpdateManager,
+    private val progressManager: UpdateProgressManager,
     private val toastManager: ToastManager,
 ) : BaseViewModel<SettingsState, SettingsEvent, SettingsAction>(
     initialState = SettingsState(
@@ -104,6 +108,12 @@ class SettingsViewModel @AssistedInject constructor(
             .onEach(::sendAction)
             .launchIn(viewModelScope)
 
+        progressManager
+            .stateFlow
+            .map { SettingsAction.Internal.UpdateDownloadStateReceive(state = it) }
+            .onEach(::sendAction)
+            .launchIn(viewModelScope)
+
         when (specialCircumstanceManager.specialCircumstance) {
             SpecialCircumstance.AccountSecurityShortcut -> {
                 sendEvent(SettingsEvent.NavigateAccountSecurityShortcut)
@@ -137,6 +147,36 @@ class SettingsViewModel @AssistedInject constructor(
 
         is SettingsAction.Internal.SelfHostedStatusReceive -> {
             handleSelfHostedStatusReceive(action)
+        }
+
+        is SettingsAction.Internal.UpdateDownloadStateReceive -> {
+            handleUpdateDownloadStateReceive(action)
+        }
+    }
+
+    private fun handleUpdateDownloadStateReceive(
+        action: SettingsAction.Internal.UpdateDownloadStateReceive,
+    ) {
+        val state = action.state
+        mutableStateFlow.update {
+            it.copy(
+                isDownloading = state.isDownloading,
+                downloadProgress = state.progress,
+            )
+        }
+        val result = state.result
+        if (result != null) {
+            progressManager.consumeResult()
+            when (result) {
+                is UpdateInstallResult.Success -> Unit
+                is UpdateInstallResult.NeedInstallPermission -> {
+                    sendEvent(SettingsEvent.NavigateToInstallPermissionSettings)
+                }
+
+                is UpdateInstallResult.Failure -> {
+                    toastManager.show(messageId = BitwardenString.webdav_update_install_failed)
+                }
+            }
         }
     }
 
@@ -248,25 +288,14 @@ class SettingsViewModel @AssistedInject constructor(
 
     private fun handleConfirmUpdate() {
         val info = mutableStateFlow.value.updateInfo ?: return
-        viewModelScope.launch {
-            mutableStateFlow.update { it.copy(isDownloading = true, updateInfo = null) }
-            try {
-                when (updateManager.downloadAndInstall(info)) {
-                    UpdateInstallResult.Success -> Unit
-                    UpdateInstallResult.NeedInstallPermission -> {
-                        // Settings -> Check for update will retry the pending APK after the user
-                        // grants "install unknown apps" for this package.
-                        sendEvent(SettingsEvent.NavigateToInstallPermissionSettings)
-                    }
-                    is UpdateInstallResult.Failure -> {
-                        toastManager.show(messageId = BitwardenString.webdav_update_install_failed)
-                    }
-                }
-            } catch (e: Exception) {
-                toastManager.show(messageId = BitwardenString.webdav_update_install_failed)
-            } finally {
-                mutableStateFlow.update { it.copy(isDownloading = false) }
-            }
+        mutableStateFlow.update { it.copy(updateInfo = null) }
+        // The download runs in a foreground WorkManager worker so the process stays alive for the
+        // whole transfer. Progress and the terminal result are mirrored through
+        // UpdateProgressManager and handled by handleUpdateDownloadStateReceive.
+        try {
+            updateManager.enqueueBackgroundDownload(info)
+        } catch (e: Exception) {
+            toastManager.show(messageId = BitwardenString.webdav_update_install_failed)
         }
     }
 
@@ -304,6 +333,7 @@ data class SettingsState(
     private val isUpgradedToPremiumCardEligible: Boolean = false,
     val isCheckingForUpdate: Boolean = false,
     val isDownloading: Boolean = false,
+    val downloadProgress: DownloadProgress? = null,
     val updateInfo: AppUpdateInfo? = null,
 ) {
     val shouldShowCloseButton: Boolean = isPreAuth
@@ -496,6 +526,13 @@ sealed class SettingsAction {
          */
         data class SelfHostedStatusReceive(
             val isSelfHosted: Boolean,
+        ) : Internal()
+
+        /**
+         * Latest snapshot of the background APK download, mirrored from [UpdateProgressManager].
+         */
+        data class UpdateDownloadStateReceive(
+            val state: UpdateDownloadState,
         ) : Internal()
     }
 }

@@ -99,6 +99,7 @@ import com.x8bit.bitwarden.data.platform.manager.sdk.log.SdkLoggerFactory
 import com.x8bit.bitwarden.data.platform.manager.sdk.log.SdkLoggerFactoryImpl
 import com.x8bit.bitwarden.data.platform.manager.update.UpdateManager
 import com.x8bit.bitwarden.data.platform.manager.update.UpdateManagerImpl
+import com.x8bit.bitwarden.data.platform.manager.update.UpdateProgressManager
 import com.x8bit.bitwarden.data.platform.processor.AuthenticatorBridgeProcessor
 import com.x8bit.bitwarden.data.platform.processor.AuthenticatorBridgeProcessorImpl
 import com.x8bit.bitwarden.data.platform.repository.AuthenticatorBridgeRepository
@@ -562,10 +563,12 @@ object PlatformManagerModule {
         downloadService: DownloadService,
         json: Json,
         dispatcherManager: DispatcherManager,
+        progressManager: UpdateProgressManager,
     ): UpdateManager = UpdateManagerImpl(
         context = context,
         downloadService = downloadService,
         jsonParser = json,
         dispatcherManager = dispatcherManager,
+        progressManager = progressManager,
     )
 }

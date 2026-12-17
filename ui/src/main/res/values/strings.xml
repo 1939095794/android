@@ -1457,6 +1457,9 @@ Do you want to switch to this account?</string>
     <string name="webdav_update_install_failed">Could not install the update. Please try again.</string>
     <string name="webdav_checking_for_update">Checking for updates...</string>
     <string name="webdav_downloading_update">Downloading update...</string>
+    <string name="webdav_download_progress">Downloading update... %1$d%%</string>
+    <string name="webdav_download_complete">Version %1$s downloaded. Install it to finish updating.</string>
+    <string name="webdav_update_install_permission_needed">Install permission is needed. Grant it in Settings to finish updating.</string>
     <string name="webdav_update_channel_name">App updates</string>
     <string name="webdav_update_notification_text">Version %1$s is available. Tap to view the release.</string>
     <string name="set_up_autofill">Set up autofill</string>
