@@ -174,6 +174,8 @@ object AutofillModule {
         policyManager: PolicyManager,
         saveInfoBuilder: SaveInfoBuilder,
         settingsRepository: SettingsRepository,
+        vaultRepository: VaultRepository,
+        cipherMatchingManager: CipherMatchingManager,
     ): AutofillProcessor =
         AutofillProcessorImpl(
             dispatcherManager = dispatcherManager,
@@ -183,6 +185,8 @@ object AutofillModule {
             policyManager = policyManager,
             saveInfoBuilder = saveInfoBuilder,
             settingsRepository = settingsRepository,
+            vaultRepository = vaultRepository,
+            cipherMatchingManager = cipherMatchingManager,
         )
 
     @Singleton
@@ -200,9 +204,11 @@ object AutofillModule {
     @Singleton
     @Provides
     fun providesSaveInfoBuilder(
+        @ApplicationContext context: Context,
         settingsRepository: SettingsRepository,
     ): SaveInfoBuilder =
         SaveInfoBuilderImpl(
+            context = context,
             settingsRepository = settingsRepository,
         )
 }

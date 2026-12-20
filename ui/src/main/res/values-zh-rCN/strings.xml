@@ -319,6 +319,7 @@
     <string name="try_again">重试</string>
     <string name="created">创建于：%1$s</string>
     <string name="password_updated">密码更新于：%1$s</string>
+    <string name="autofill_update_description">更新密码到 Bitwarden</string>
     <string name="last_edited">最后编辑于：%1$s</string>
     <string name="invalid_email">无效的电子邮箱地址。</string>
     <string name="cards">支付卡</string>

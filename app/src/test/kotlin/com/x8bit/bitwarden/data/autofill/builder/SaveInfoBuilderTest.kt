@@ -1,6 +1,7 @@
 package com.x8bit.bitwarden.data.autofill.builder
 
 import android.service.autofill.FillRequest
+import android.content.Context
 import android.service.autofill.SaveInfo
 import android.view.View
 import android.view.autofill.AutofillId
@@ -23,6 +24,9 @@ class SaveInfoBuilderTest {
     private lateinit var saveInfoBuilder: SaveInfoBuilder
 
     private val settingsRepository: SettingsRepository = mockk()
+    private val context: Context = mockk {
+        every { getString(any<Int>()) } returns "Update password in Bitwarden"
+    }
 
     private val fillRequest: FillRequest = mockk {
         every { id } returns 55
@@ -73,6 +77,7 @@ class SaveInfoBuilderTest {
     fun setup() {
         mockkConstructor(SaveInfo.Builder::class)
         saveInfoBuilder = SaveInfoBuilderImpl(
+            context = context,
             settingsRepository = settingsRepository,
         )
         every { anyConstructed<SaveInfo.Builder>().build() } returns saveInfo

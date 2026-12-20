@@ -14,10 +14,12 @@ interface SaveInfoBuilder {
      * @param autofillPartition The portion of the processed [FillRequest] that will be filled.
      * @param fillRequest The [FillRequest] that initiated the autofill flow.
      * @param packageName The package name that was extracted from the [FillRequest].
+     * @param isUpdate Whether this save will update an existing vault item.
      */
     fun build(
         autofillPartition: AutofillPartition,
         fillRequest: FillRequest,
         packageName: String?,
+        isUpdate: Boolean = false,
     ): SaveInfo?
 }

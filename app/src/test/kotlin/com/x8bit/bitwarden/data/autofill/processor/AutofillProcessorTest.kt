@@ -22,10 +22,12 @@ import com.x8bit.bitwarden.data.autofill.model.AutofillRequest
 import com.x8bit.bitwarden.data.autofill.model.AutofillSaveItem
 import com.x8bit.bitwarden.data.autofill.model.FilledData
 import com.x8bit.bitwarden.data.autofill.parser.AutofillParser
+import com.x8bit.bitwarden.data.platform.manager.ciphermatching.CipherMatchingManager
 import com.x8bit.bitwarden.data.autofill.util.createAutofillSavedItemIntentSender
 import com.x8bit.bitwarden.data.autofill.util.toAutofillSaveItem
 import com.x8bit.bitwarden.data.platform.manager.PolicyManager
 import com.x8bit.bitwarden.data.platform.repository.SettingsRepository
+import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -56,6 +58,8 @@ class AutofillProcessorTest {
     private val policyManager: PolicyManager = mockk()
     private val saveInfoBuilder: SaveInfoBuilder = mockk()
     private val settingsRepository: SettingsRepository = mockk()
+    private val vaultRepository: VaultRepository = mockk()
+    private val cipherMatchingManager: CipherMatchingManager = mockk()
 
     private val appInfo: AutofillAppInfo = AutofillAppInfo(
         context = mockk(),
@@ -77,6 +81,8 @@ class AutofillProcessorTest {
             policyManager = policyManager,
             saveInfoBuilder = saveInfoBuilder,
             settingsRepository = settingsRepository,
+            vaultRepository = vaultRepository,
+            cipherMatchingManager = cipherMatchingManager,
         )
     }
 
@@ -161,6 +167,7 @@ class AutofillProcessorTest {
                     autofillPartition = autofillPartition,
                     fillRequest = fillRequest,
                     packageName = PACKAGE_NAME,
+                    isUpdate = false,
                 )
             } returns saveInfo
             every {
@@ -238,6 +245,7 @@ class AutofillProcessorTest {
                     autofillPartition = autofillPartition,
                     fillRequest = fillRequest,
                     packageName = PACKAGE_NAME,
+                    isUpdate = false,
                 )
             } returns saveInfo
             every {
@@ -551,6 +559,7 @@ class AutofillProcessorTest {
                 autofillPartition = autofillPartition,
                 fillRequest = fillRequest,
                 packageName = PACKAGE_NAME,
+                isUpdate = false,
             )
         } returns saveInfo
         every {
