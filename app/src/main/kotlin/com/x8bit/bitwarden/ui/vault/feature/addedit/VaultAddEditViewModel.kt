@@ -26,6 +26,7 @@ import com.bitwarden.ui.util.Text
 import com.bitwarden.ui.util.asPluralsText
 import com.bitwarden.ui.util.asText
 import com.bitwarden.vault.CipherView
+import com.bitwarden.vault.CipherListViewType
 import com.bitwarden.vault.DecryptCipherListResult
 import com.bitwarden.vault.FolderView
 import com.x8bit.bitwarden.data.auth.repository.AuthRepository
@@ -33,7 +34,9 @@ import com.x8bit.bitwarden.data.auth.repository.model.BreachCountResult
 import com.x8bit.bitwarden.data.auth.repository.model.UserState
 import com.x8bit.bitwarden.data.auth.repository.model.ValidatePasswordResult
 import com.x8bit.bitwarden.data.auth.repository.model.ValidatePinResult
+import com.x8bit.bitwarden.data.autofill.model.AutofillSaveItem
 import com.x8bit.bitwarden.data.autofill.util.isActiveWithFido2Credentials
+import com.x8bit.bitwarden.data.autofill.util.login
 import com.x8bit.bitwarden.data.billing.manager.PremiumStateManager
 import com.x8bit.bitwarden.data.credentials.manager.BitwardenCredentialManager
 import com.x8bit.bitwarden.data.credentials.model.CreateCredentialRequest
@@ -44,6 +47,7 @@ import com.x8bit.bitwarden.data.platform.manager.FirstTimeActionManager
 import com.x8bit.bitwarden.data.platform.manager.PolicyManager
 import com.x8bit.bitwarden.data.platform.manager.SpecialCircumstanceManager
 import com.x8bit.bitwarden.data.platform.manager.clipboard.BitwardenClipboardManager
+import com.x8bit.bitwarden.data.platform.manager.ciphermatching.CipherMatchingManager
 import com.x8bit.bitwarden.data.platform.manager.event.OrganizationEventManager
 import com.x8bit.bitwarden.data.platform.manager.model.CoachMarkTourType
 import com.x8bit.bitwarden.data.platform.manager.model.OrganizationEvent
@@ -55,6 +59,7 @@ import com.x8bit.bitwarden.data.platform.manager.util.toTotpDataOrNull
 import com.x8bit.bitwarden.data.platform.repository.EnvironmentRepository
 import com.x8bit.bitwarden.data.platform.repository.SettingsRepository
 import com.x8bit.bitwarden.data.platform.repository.model.UriMatchType
+import com.x8bit.bitwarden.data.platform.util.isActive
 import com.x8bit.bitwarden.data.tools.generator.repository.GeneratorRepository
 import com.x8bit.bitwarden.data.tools.generator.repository.model.GeneratorResult
 import com.x8bit.bitwarden.data.vault.manager.model.GetCipherResult
@@ -144,6 +149,7 @@ class VaultAddEditViewModel @AssistedInject constructor(
     private val clipboardManager: BitwardenClipboardManager,
     private val policyManager: PolicyManager,
     private val vaultRepository: VaultRepository,
+    private val cipherMatchingManager: CipherMatchingManager,
     private val bitwardenCredentialManager: BitwardenCredentialManager,
     private val settingsRepository: SettingsRepository,
     private val specialCircumstanceManager: SpecialCircumstanceManager,
@@ -229,6 +235,7 @@ class VaultAddEditViewModel @AssistedInject constructor(
                 bottomSheetState = null,
                 totpData = totpData,
                 createCredentialRequest = providerCreateCredentialRequest,
+                autofillSaveItem = autofillSaveItem,
                 // Set special conditions for autofill and fido2 save
                 shouldShowCloseButton = autofillSaveItem == null &&
                     providerCreateCredentialRequest == null,
@@ -506,8 +513,15 @@ class VaultAddEditViewModel @AssistedInject constructor(
         viewModelScope.launch {
             when (val vaultAddEditType = state.vaultAddEditType) {
                 is VaultAddEditType.AddItem -> {
-                    val result = content.createCipherForAddAndCloneItemStates()
-                    sendAction(VaultAddEditAction.Internal.CreateCipherResultReceive(result))
+                    // When saving a credential from autofill, update the existing item that
+                    // matches the same website and username instead of creating a duplicate.
+                    val updateResult = findAndUpdateMatchingAutofillCipher(content)
+                    if (updateResult != null) {
+                        sendAction(VaultAddEditAction.Internal.UpdateCipherResultReceive(updateResult))
+                    } else {
+                        val result = content.createCipherForAddAndCloneItemStates()
+                        sendAction(VaultAddEditAction.Internal.CreateCipherResultReceive(result))
+                    }
                 }
 
                 is VaultAddEditType.EditItem -> {
@@ -561,6 +575,61 @@ class VaultAddEditViewModel @AssistedInject constructor(
         } else {
             false
         }
+
+    /**
+     * When an autofill save request is being handled, try to find an existing login cipher that
+     * matches the same website (using the app's URI matching rules) and username. If one is found,
+     * update that cipher with the newly entered password instead of creating a duplicate entry.
+     *
+     * Returns null when this is not an autofill login save, when no match is found, or when the
+     * matching cipher cannot be decrypted, so the caller falls back to creating a new cipher.
+     */
+    private suspend fun findAndUpdateMatchingAutofillCipher(
+        content: VaultAddEditState.ViewState.Content,
+    ): UpdateCipherResult? {
+        val saveItem = state.autofillSaveItem as? AutofillSaveItem.Login ?: return null
+        val savedUri = saveItem.uri ?: return null
+        // The save value has its scheme stripped; restore it for URI matching.
+        val matchUri = if (savedUri.startsWith("http://") || savedUri.startsWith("https://")) {
+            savedUri
+        } else {
+            "https://$savedUri"
+        }
+
+        val loginCiphers = vaultRepository
+            .vaultDataStateFlow
+            .value
+            .data
+            ?.decryptCipherListResult
+            ?.successes
+            ?.filter { it.type is CipherListViewType.Login && it.isActive }
+            ?: return null
+
+        val matchedCipherId = cipherMatchingManager
+            .filterCiphersForMatches(cipherListViews = loginCiphers, matchUri = matchUri)
+            .firstOrNull { it.login?.username == saveItem.username }
+            ?.id
+            ?: return null
+
+        val originalCipher = when (val result = vaultRepository.getCipher(cipherId = matchedCipherId)) {
+            is GetCipherResult.Success -> result.cipherView
+            else -> return null
+        }
+
+        val updatedCipher = content
+            .copy(
+                common = content.common.copy(originalCipher = originalCipher),
+            )
+            .toCipherView(
+                clock = clock,
+                isPremiumUser = state.hasPremium,
+            )
+
+        return vaultRepository.updateCipher(
+            cipherId = matchedCipherId,
+            cipherView = updatedCipher,
+        )
+    }
 
     private fun handleCreatePublicKeyCredentialRequest(
         callingAppInfo: CallingAppInfo,
@@ -2805,6 +2874,7 @@ data class VaultAddEditState(
     val shouldClearSpecialCircumstance: Boolean = true,
     val totpData: TotpData? = null,
     val createCredentialRequest: CreateCredentialRequest? = null,
+    val autofillSaveItem: AutofillSaveItem? = null,
     val defaultUriMatchType: UriMatchType,
     private val shouldShowCoachMarkTour: Boolean,
     val isCardScannerEnabled: Boolean,

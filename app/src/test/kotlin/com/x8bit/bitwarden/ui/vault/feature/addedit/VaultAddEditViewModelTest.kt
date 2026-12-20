@@ -54,6 +54,7 @@ import com.x8bit.bitwarden.data.platform.manager.PolicyManager
 import com.x8bit.bitwarden.data.platform.manager.SpecialCircumstanceManager
 import com.x8bit.bitwarden.data.platform.manager.SpecialCircumstanceManagerImpl
 import com.x8bit.bitwarden.data.platform.manager.clipboard.BitwardenClipboardManager
+import com.x8bit.bitwarden.data.platform.manager.ciphermatching.CipherMatchingManager
 import com.x8bit.bitwarden.data.platform.manager.event.OrganizationEventManager
 import com.x8bit.bitwarden.data.platform.manager.model.CoachMarkTourType
 import com.x8bit.bitwarden.data.platform.manager.model.FirstTimeState
@@ -68,6 +69,7 @@ import com.x8bit.bitwarden.data.vault.datasource.sdk.model.createEditCollectionV
 import com.x8bit.bitwarden.data.vault.datasource.sdk.model.createEditExceptPasswordsCollectionView
 import com.x8bit.bitwarden.data.vault.datasource.sdk.model.createManageCollectionView
 import com.x8bit.bitwarden.data.vault.datasource.sdk.model.createMockCipherListView
+import com.x8bit.bitwarden.data.vault.datasource.sdk.model.createMockLoginListView
 import com.x8bit.bitwarden.data.vault.datasource.sdk.model.createMockCipherView
 import com.x8bit.bitwarden.data.vault.datasource.sdk.model.createMockDecryptCipherListResult
 import com.x8bit.bitwarden.data.vault.datasource.sdk.model.createMockSdkCipherPermissions
@@ -193,6 +195,9 @@ class VaultAddEditViewModelTest : BaseViewModelTest() {
         } returns GetCipherResult.Success(
             cipherView = createMockCipherView(number = 1),
         )
+    }
+    private val cipherMatchingManager: CipherMatchingManager = mockk {
+        coEvery { filterCiphersForMatches(any(), any()) } returns emptyList()
     }
 
     private val mockAuthRepository = mockk<AuthRepository>(relaxed = true)
@@ -959,6 +964,95 @@ class VaultAddEditViewModelTest : BaseViewModelTest() {
             assertNull(specialCircumstanceManager.specialCircumstance)
             coVerify(exactly = 1) {
                 vaultRepository.createCipherInOrganization(any(), any())
+            }
+        }
+
+    @Suppress("MaxLineLength")
+    @Test
+    fun `in add mode during autofill save, SaveClick should update matching cipher instead of creating a duplicate`() =
+        runTest {
+            val autofillSaveItem = AutofillSaveItem.Login(
+                username = "mockUsername-1",
+                password = "newPassword",
+                uri = "https://example.com",
+            )
+            val cipherListView = createMockCipherListView(number = 1)
+            specialCircumstanceManager.specialCircumstance =
+                SpecialCircumstance.AutofillSave(autofillSaveItem = autofillSaveItem)
+            mutableVaultDataFlow.value = DataState.Loaded(
+                createVaultData(cipherListView = cipherListView),
+            )
+            val viewModel = createAddVaultItemViewModel(
+                createSavedStateHandleWithState(
+                    state = createVaultAddItemState(
+                        commonContentViewState = createCommonContentViewState(name = "mockName-1"),
+                        autofillSaveItem = autofillSaveItem,
+                    ),
+                ),
+            )
+            coEvery {
+                cipherMatchingManager.filterCiphersForMatches(any(), any())
+            } returns listOf(cipherListView)
+            coEvery {
+                vaultRepository.updateCipher(any(), any())
+            } returns UpdateCipherResult.Success
+
+            viewModel.eventFlow.test {
+                viewModel.trySendAction(VaultAddEditAction.Common.SaveClick)
+                assertEquals(VaultAddEditEvent.NavigateBack, awaitItem())
+            }
+            coVerify(exactly = 1) {
+                vaultRepository.updateCipher(any(), any())
+            }
+            coVerify(exactly = 0) {
+                vaultRepository.createCipherInOrganization(any(), any())
+            }
+        }
+
+    @Suppress("MaxLineLength")
+    @Test
+    fun `in add mode during autofill save, SaveClick with no matching cipher should create a new cipher`() =
+        runTest {
+            val autofillSaveItem = AutofillSaveItem.Login(
+                username = "mockUsername-1",
+                password = "newPassword",
+                uri = "https://example.com",
+            )
+            specialCircumstanceManager.specialCircumstance =
+                SpecialCircumstance.AutofillSave(autofillSaveItem = autofillSaveItem)
+            mutableVaultDataFlow.value = DataState.Loaded(
+                createVaultData(cipherListView = createMockCipherListView(number = 1)),
+            )
+            val viewModel = createAddVaultItemViewModel(
+                createSavedStateHandleWithState(
+                    state = createVaultAddItemState(
+                        commonContentViewState = createCommonContentViewState(name = "mockName-1"),
+                        autofillSaveItem = autofillSaveItem,
+                    ),
+                ),
+            )
+            coEvery {
+                cipherMatchingManager.filterCiphersForMatches(any(), any())
+            } returns emptyList()
+            coEvery {
+                vaultRepository.createCipherInOrganization(any(), any())
+            } returns CreateCipherResult.Success(cipherId = DEFAULT_ITEM_ID)
+
+            viewModel.eventFlow.test {
+                viewModel.trySendAction(VaultAddEditAction.Common.SaveClick)
+                assertEquals(
+                    VaultAddEditEvent.CloseAndNavigateToVaultItem(
+                        cipherId = DEFAULT_ITEM_ID,
+                        cipherType = VaultItemCipherType.LOGIN,
+                    ),
+                    awaitItem(),
+                )
+            }
+            coVerify(exactly = 1) {
+                vaultRepository.createCipherInOrganization(any(), any())
+            }
+            coVerify(exactly = 0) {
+                vaultRepository.updateCipher(any(), any())
             }
         }
 
@@ -6254,6 +6348,7 @@ class VaultAddEditViewModelTest : BaseViewModelTest() {
         totpData: TotpData? = null,
         shouldClearSpecialCircumstance: Boolean = true,
         createCredentialRequest: CreateCredentialRequest? = null,
+        autofillSaveItem: AutofillSaveItem? = null,
         hasPremium: Boolean = false,
     ): VaultAddEditState =
         VaultAddEditState(
@@ -6271,6 +6366,7 @@ class VaultAddEditViewModelTest : BaseViewModelTest() {
             shouldShowCoachMarkTour = false,
             shouldClearSpecialCircumstance = shouldClearSpecialCircumstance,
             createCredentialRequest = createCredentialRequest,
+            autofillSaveItem = autofillSaveItem,
             defaultUriMatchType = UriMatchTypeModel.EXACT,
             hasPremium = hasPremium,
             isCardScannerEnabled = false,
@@ -6361,6 +6457,7 @@ class VaultAddEditViewModelTest : BaseViewModelTest() {
             cardScanManager = cardScanManager,
             policyManager = policyManager,
             vaultRepository = vaultRepo,
+            cipherMatchingManager = cipherMatchingManager,
             bitwardenCredentialManager = bitwardenCredentialManager,
             generatorRepository = generatorRepo,
             settingsRepository = settingsRepository,
