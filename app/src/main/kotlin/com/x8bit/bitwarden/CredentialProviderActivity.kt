@@ -57,7 +57,7 @@ class CredentialProviderActivity : ComponentActivity() {
 
         if (savedInstanceState == null) {
             // Process credential intent (sets pending request on CredentialProviderRequestManager)
-            viewModel.trySendAction(CredentialProviderAction.ReceiveFirstIntent(intent))
+            viewModel.processIntentSync(intent)
             launchMainActivityForResult()
         }
         // On restoration (process death), result comes via mainActivityLauncher callback
@@ -76,14 +76,14 @@ class CredentialProviderActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         val newIntent = intent.validate()
         super.onNewIntent(newIntent)
-        viewModel.trySendAction(CredentialProviderAction.ReceiveNewIntent(newIntent))
+        viewModel.processIntentSync(newIntent)
         launchMainActivityForResult()
     }
 
     override fun onNewIntent(intent: Intent, caller: ComponentCaller) {
         val newIntent = intent.validate()
         super.onNewIntent(newIntent, caller)
-        viewModel.trySendAction(CredentialProviderAction.ReceiveNewIntent(newIntent))
+        viewModel.processIntentSync(newIntent)
         launchMainActivityForResult()
     }
 }

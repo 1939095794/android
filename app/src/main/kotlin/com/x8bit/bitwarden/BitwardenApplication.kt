@@ -13,6 +13,7 @@ import coil3.SingletonImageLoader
 import com.bitwarden.annotation.OmitFromCoverage
 import com.bitwarden.data.manager.flightrecorder.FlightRecorderManager
 import com.x8bit.bitwarden.data.auth.manager.AuthRequestNotificationManager
+import com.x8bit.bitwarden.data.credentials.processor.CredentialProviderProcessor
 import com.x8bit.bitwarden.data.autofill.manager.FillAssistManager
 import com.x8bit.bitwarden.data.platform.datasource.disk.legacy.DiskSourceMigrationLogger
 import com.x8bit.bitwarden.data.platform.manager.LogsManager
@@ -22,6 +23,9 @@ import com.x8bit.bitwarden.data.platform.manager.restriction.RestrictionManager
 import com.x8bit.bitwarden.data.platform.manager.update.UpdateCheckWorker
 import com.x8bit.bitwarden.data.platform.manager.update.UpdateManager
 import com.x8bit.bitwarden.data.platform.repository.EnvironmentRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import dagger.Lazy
 import dagger.hilt.android.HiltAndroidApp
 import timber.log.Timber
@@ -69,6 +73,10 @@ class BitwardenApplication : Application(), SingletonImageLoader.Factory {
     @Inject
     lateinit var updateManager: UpdateManager
 
+    /** 凭据提供方服务依赖预热：系统首次拉起通行密钥弹窗时避免冷启动 Hilt 全图注入卡顿。 */
+    @Inject
+    lateinit var credentialProviderProcessor: Lazy<CredentialProviderProcessor>
+
     override fun onCreate() {
         super.onCreate()
         // These must be initialized in order to ensure that the restrictionManager does not
@@ -85,6 +93,19 @@ class BitwardenApplication : Application(), SingletonImageLoader.Factory {
             promptCredentialProviderSetupIfNeeded()
             // WebDAV 自动更新：每 24h 检查一次 GitHub Release（失败静默，不影响启动）。
             UpdateCheckWorker.enqueue(this)
+            // 后台预热 CredentialProviderService 的 Hilt 依赖图，避免首次调用通行密钥时冷启动延迟。
+            preloadCredentialProviderDependencies()
+        }
+    }
+
+    private fun preloadCredentialProviderDependencies() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        CoroutineScope(Dispatchers.Default).launch {
+            try {
+                credentialProviderProcessor.get()
+            } catch (e: Exception) {
+                Timber.w(e, "Failed to preload credential provider dependencies")
+            }
         }
     }
 

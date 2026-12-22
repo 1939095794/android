@@ -46,6 +46,9 @@ class CredentialProviderViewModel @Inject constructor(
         }
     }
 
+    /** 同步处理跳板 Intent，确保 MainActivity 启动前 pending request 已写入。 */
+    fun processIntentSync(intent: Intent) = handleIntent(intent)
+
     private fun handleIntent(intent: Intent) {
         intent.getCreateCredentialRequestOrNull()?.let { handleCreateCredential(it) }
             ?: intent.getFido2AssertionRequestOrNull()?.let { handleFido2Assertion(it) }

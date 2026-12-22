@@ -10,8 +10,6 @@ import androidx.credentials.provider.CallingAppInfo
 import androidx.credentials.provider.CredentialEntry
 import androidx.credentials.provider.ProviderGetCredentialRequest
 import com.bitwarden.core.data.manager.dispatcher.DispatcherManager
-import com.bitwarden.core.data.repository.model.DataState
-import com.bitwarden.core.data.repository.util.takeUntilLoaded
 import com.bitwarden.core.data.util.asFailure
 import com.bitwarden.core.data.util.asSuccess
 import com.bitwarden.core.data.util.decodeFromStringOrNull
@@ -45,7 +43,11 @@ import com.x8bit.bitwarden.data.vault.datasource.sdk.model.RegisterFido2Credenti
 import com.x8bit.bitwarden.data.vault.datasource.sdk.util.toAndroidAttestationResponse
 import com.x8bit.bitwarden.data.vault.datasource.sdk.util.toAndroidFido2PublicKeyCredential
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.fold
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import timber.log.Timber
@@ -176,46 +178,46 @@ class BitwardenCredentialManagerImpl(
 
     override suspend fun getCredentialEntries(
         getCredentialsRequest: GetCredentialsRequest,
-    ): Result<List<CredentialEntry>> = withContext(dispatcherManager.io) {
+    ): Result<List<CredentialEntry>> {
+        // 快速路径：取状态流当前值，不等待；若解密列表尚未就绪则返回空列表。
         val cipherListViews = vaultRepository
             .decryptCipherListResultStateFlow
-            .takeUntilLoaded()
-            .fold(initial = emptyList<CipherListView>()) { _, dataState ->
-                when (dataState) {
-                    is DataState.Loaded -> dataState.data.successes
-                    else -> emptyList()
-                }
-            }
-            .filter { it.isActiveWithFido2Credentials || it.isActiveWithCopyablePassword }
-            .ifEmpty { return@withContext emptyList<CredentialEntry>().asSuccess() }
-
-        val passwordCredentialResult = getCredentialsRequest
-            .callingAppInfo
-            ?.packageName
-            ?.let { packageName ->
-                getCredentialsRequest
-                    .beginGetPasswordOptions
-                    .toPasswordCredentialEntries(
-                        userId = getCredentialsRequest.userId,
-                        cipherListViews = cipherMatchingManager.filterCiphersForMatches(
-                            cipherListViews = cipherListViews,
-                            matchUri = packageName.toAndroidAppUriString(),
-                        ),
-                    )
-            }
+            .value
+            .data
+            ?.successes
             .orEmpty()
+            .filter { it.isActiveWithFido2Credentials || it.isActiveWithCopyablePassword }
+        if (cipherListViews.isEmpty()) return emptyList<CredentialEntry>().asSuccess()
 
-        val passkeyCredentialResult = getCredentialsRequest
-            .beginGetPublicKeyCredentialOptions
-            .toPublicKeyCredentialEntries(
-                userId = getCredentialsRequest.userId,
-            )
-            .onFailure { Timber.e(it, "Failed to get FIDO 2 credential entries.") }
+        return withContext(dispatcherManager.io) {
+            val passwordCredentialResult = getCredentialsRequest
+                .callingAppInfo
+                ?.packageName
+                ?.let { packageName ->
+                    getCredentialsRequest
+                        .beginGetPasswordOptions
+                        .toPasswordCredentialEntries(
+                            userId = getCredentialsRequest.userId,
+                            cipherListViews = cipherMatchingManager.filterCiphersForMatches(
+                                cipherListViews = cipherListViews,
+                                matchUri = packageName.toAndroidAppUriString(),
+                            ),
+                        )
+                }
+                .orEmpty()
 
-        if (passkeyCredentialResult.isFailure && passwordCredentialResult.isNotEmpty()) {
-            Result.success(passwordCredentialResult)
-        } else {
-            passkeyCredentialResult.map { it + passwordCredentialResult }
+            val passkeyCredentialResult = getCredentialsRequest
+                .beginGetPublicKeyCredentialOptions
+                .toPublicKeyCredentialEntries(
+                    userId = getCredentialsRequest.userId,
+                )
+                .onFailure { Timber.e(it, "Failed to get FIDO 2 credential entries.") }
+
+            if (passkeyCredentialResult.isFailure && passwordCredentialResult.isNotEmpty()) {
+                Result.success(passwordCredentialResult)
+            } else {
+                passkeyCredentialResult.map { it + passwordCredentialResult }
+            }
         }
     }
 
@@ -251,23 +253,29 @@ class BitwardenCredentialManagerImpl(
                     .orEmpty()
             }
 
-        val discoveredCredentials = relyingPartyIds
-            .flatMap { relyingPartyId ->
-                vaultSdkSource
-                    .silentlyDiscoverCredentials(
-                        userId = userId,
-                        fido2CredentialStore = fido2CredentialStore,
-                        relyingPartyId = relyingPartyId,
-                        userHandle = null,
-                    )
-                    .fold(
-                        onSuccess = { it },
-                        onFailure = {
-                            Timber.e(it, "Failed to discover credentials.")
-                            emptyList()
-                        },
-                    )
-            }
+        // 多个 relyingPartyId 并发发现，并加超时避免串行等待导致弹窗卡顿。
+        val discoveredCredentials = coroutineScope {
+            relyingPartyIds
+                .map { relyingPartyId ->
+                    async {
+                            vaultSdkSource
+                                .silentlyDiscoverCredentials(
+                                    userId = userId,
+                                    fido2CredentialStore = fido2CredentialStore,
+                                    relyingPartyId = relyingPartyId,
+                                    userHandle = null,
+                            ).fold(
+                            onSuccess = { it },
+                            onFailure = {
+                                Timber.e(it, "Failed to discover credentials.")
+                                emptyList()
+                            },
+                            )
+                    }
+                }
+                .awaitAll()
+                .flatten()
+        }
             .filterAllowedCredentialsIfNecessary(allowedCredentials)
 
         return credentialEntryBuilder

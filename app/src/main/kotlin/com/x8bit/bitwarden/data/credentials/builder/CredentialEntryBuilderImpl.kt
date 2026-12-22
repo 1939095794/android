@@ -2,12 +2,15 @@ package com.x8bit.bitwarden.data.credentials.builder
 
 import android.content.Context
 import android.graphics.drawable.Icon
+import android.os.Build
 import androidx.core.graphics.drawable.IconCompat
 import androidx.credentials.provider.BeginGetPasswordOption
 import androidx.credentials.provider.BeginGetPublicKeyCredentialOption
 import androidx.credentials.provider.PasswordCredentialEntry
 import androidx.credentials.provider.PublicKeyCredentialEntry
 import com.bitwarden.fido.Fido2CredentialAutofillView
+import com.bitwarden.core.util.isBuildVersionAtLeast
+import com.bitwarden.core.util.isHyperOS
 import com.bitwarden.ui.platform.resource.BitwardenDrawable
 import com.bitwarden.ui.platform.resource.BitwardenString
 import com.bitwarden.vault.CipherListView
@@ -24,6 +27,14 @@ class CredentialEntryBuilderImpl(
     private val pendingIntentManager: CredentialManagerPendingIntentManager,
     private val authRepository: AuthRepository,
 ) : CredentialEntryBuilder {
+
+    // 同一次凭据弹窗会为多个条目重复构造 Icon 与判断 ROM 支持情况；缓存只读结果，
+    // 但 Cipher 是 Android 一次性 CryptoObject，仍按条目各自新建，绝不复用实例。
+    private val passkeyIcon: Icon by lazy { getCredentialEntryIcon(isPasskey = true) }
+    private val passwordIcon: Icon by lazy { getCredentialEntryIcon() }
+    private val biometricPromptDataSupported: Boolean by lazy {
+        isBuildVersionAtLeast(Build.VERSION_CODES.VANILLA_ICE_CREAM) && !isHyperOS()
+    }
 
     override fun buildPublicKeyCredentialEntries(
         userId: String,
@@ -75,12 +86,10 @@ class CredentialEntryBuilderImpl(
                     beginGetPublicKeyCredentialOption = option,
                 )
                 .setIcon(
-                    getCredentialEntryIcon(
-                        isPasskey = true,
-                    ),
+                    passkeyIcon,
                 )
                 .also { builder ->
-                    if (!isUserVerified) {
+                    if (!isUserVerified && biometricPromptDataSupported) {
                         builder.setBiometricPromptDataIfSupported(
                             cipher = authRepository.getOrCreateCipher(userId),
                         )
@@ -109,9 +118,9 @@ class CredentialEntryBuilderImpl(
                 )
                 .setDisplayName(cipherView.name)
                 .setAutoSelectAllowed(this.size == 1)
-                .setIcon(getCredentialEntryIcon())
+                .setIcon(passwordIcon)
                 .apply {
-                    if (!isUserVerified) {
+                    if (!isUserVerified && biometricPromptDataSupported) {
                         setBiometricPromptDataIfSupported(
                             cipher = authRepository.getOrCreateCipher(userId),
                         )
