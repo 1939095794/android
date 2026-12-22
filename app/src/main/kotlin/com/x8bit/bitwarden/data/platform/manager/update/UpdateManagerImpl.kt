@@ -15,6 +15,9 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
@@ -26,7 +29,9 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -144,17 +149,55 @@ internal class UpdateManagerImpl @Inject constructor(
                 UpdateInstallResult.Failure("没有可用的下载线路")
             } else {
                 val tempFile = File(context.cacheDir, DOWNLOAD_TEMP_FILE_NAME)
+                // Mirrors that proved too slow mid-transfer are skipped for the rest of this run.
+                val slowPrefixes = ConcurrentHashMap.newKeySet<String>()
                 var lastError: String? = null
                 var outcome: UpdateInstallResult? = null
                 for (prefix in allPrefixes) {
+                    if (prefix in slowPrefixes) continue
                     try {
                         val url = prefix + originalUrl
                         val reporter = ProgressReporter(info.size) { progress ->
                             onProgress(progress)
                             progressManager.updateProgress(progress)
                         }
-                        if (!downloadApk(url, tempFile, info, reporter)) {
-                            lastError = "下载失败：$url"
+                        // Watchdog: if measured throughput stays below the threshold for several
+                        // consecutive checks, abort this route and let the loop pick the next one
+                        // instead of hanging indefinitely on a stalled mirror.
+                        val abort = AtomicBoolean(false)
+                        val watchdog = launch(dispatcherManager.io) {
+                            var lastBytes = reporter.current()
+                            var lastTimeMs = System.currentTimeMillis()
+                            var slowChecks = 0
+                            while (isActive && !abort.get()) {
+                                delay(SPEED_CHECK_INTERVAL_MS)
+                                val nowBytes = reporter.current()
+                                val nowTimeMs = System.currentTimeMillis()
+                                val elapsedMs = maxOf(1L, nowTimeMs - lastTimeMs)
+                                val speedBps = (nowBytes - lastBytes) * 1000L / elapsedMs
+                                lastBytes = nowBytes
+                                lastTimeMs = nowTimeMs
+                                if (nowBytes >= MIN_BYTES_BEFORE_SPEED_CHECK &&
+                                    speedBps < SLOW_SPEED_THRESHOLD_BYTES_PER_SEC
+                                ) {
+                                    slowChecks++
+                                    if (slowChecks >= SLOW_CHECK_COUNT) {
+                                        Timber.w("Route $prefix too slow ($speedBps B/s); switching route")
+                                        abort.set(true)
+                                        slowPrefixes.add(prefix)
+                                    }
+                                } else {
+                                    slowChecks = 0
+                                }
+                            }
+                        }
+                        val downloaded = try {
+                            downloadApk(url, tempFile, info, reporter, abort)
+                        } finally {
+                            watchdog.cancel()
+                        }
+                        if (abort.get() || !downloaded) {
+                            lastError = if (abort.get()) "线路速度过慢：$url" else "下载失败：$url"
                             Timber.w(lastError)
                             tempFile.delete()
                             continue
@@ -245,12 +288,13 @@ internal class UpdateManagerImpl @Inject constructor(
         file: File,
         info: AppUpdateInfo,
         reporter: ProgressReporter,
+        abort: AtomicBoolean,
     ): Boolean {
         val size = info.size
         if (size <= MIN_MULTIPART_SIZE || !supportsRange(url)) {
-            return downloadSingleConnection(url, file, size, reporter)
+            return downloadSingleConnection(url, file, size, reporter, abort)
         }
-        return downloadMultipart(url, file, size, reporter)
+        return downloadMultipart(url, file, size, reporter, abort)
     }
 
     /** Probes the endpoint with `Range: bytes=0-0`; only a `206` + `Content-Range` qualifies. */
@@ -274,6 +318,7 @@ internal class UpdateManagerImpl @Inject constructor(
         file: File,
         size: Long,
         reporter: ProgressReporter,
+        abort: AtomicBoolean,
     ): Boolean = coroutineScope {
         // Pre-size the file so stale bytes from a previous, larger build cannot survive and break
         // the checksum; each segment then overwrites exactly its own interval.
@@ -286,12 +331,13 @@ internal class UpdateManagerImpl @Inject constructor(
         val partSize = (size + PART_COUNT - 1) / PART_COUNT
         (0 until PART_COUNT.toLong()).map { index ->
             async(dispatcherManager.io) {
+                if (abort.get()) return@async false
                 val start = index * partSize
                 if (start >= size) {
                     true
                 } else {
                     val end = minOf(start + partSize - 1, size - 1)
-                    downloadPart(url, file, start, end, reporter)
+                    downloadPart(url, file, start, end, reporter, abort)
                 }
             }
         }.awaitAll().all { it }
@@ -304,9 +350,11 @@ internal class UpdateManagerImpl @Inject constructor(
         start: Long,
         end: Long,
         reporter: ProgressReporter,
+        abort: AtomicBoolean,
     ): Boolean {
         var written = 0L
         repeat(MAX_PART_RETRIES) { attempt ->
+            if (abort.get()) return false
             val rangeStart = start + written
             if (rangeStart > end) return true
             val request = Request.Builder()
@@ -334,6 +382,7 @@ internal class UpdateManagerImpl @Inject constructor(
                         raf.seek(rangeStart)
                         val buffer = ByteArray(BUFFER_SIZE)
                         while (true) {
+                            if (abort.get()) return false
                             val read = input.read(buffer)
                             if (read <= 0) break
                             raf.write(buffer, 0, read)
@@ -362,6 +411,7 @@ internal class UpdateManagerImpl @Inject constructor(
         file: File,
         expectedSize: Long,
         reporter: ProgressReporter,
+        abort: AtomicBoolean,
     ): Boolean {
         var existing = if (file.exists()) file.length() else 0L
         if (expectedSize > 0 && existing > expectedSize) {
@@ -394,6 +444,7 @@ internal class UpdateManagerImpl @Inject constructor(
             FileOutputStream(file, append).use { output ->
                 val buffer = ByteArray(BUFFER_SIZE)
                 while (true) {
+                    if (abort.get()) return false
                     val read = input.read(buffer)
                     if (read <= 0) break
                     output.write(buffer, 0, read)
@@ -550,6 +601,9 @@ internal class UpdateManagerImpl @Inject constructor(
         private val accumulated = AtomicLong(0L)
         private val lastNotifiedBytes = AtomicLong(0L)
 
+        /** Total bytes written so far, sampled by the speed watchdog. */
+        fun current(): Long = accumulated.get()
+
         fun add(bytes: Long) {
             if (bytes <= 0) return
             val now = accumulated.addAndGet(bytes)
@@ -609,6 +663,10 @@ internal class UpdateManagerImpl @Inject constructor(
         private const val MIN_MULTIPART_SIZE = 8L * 1024L * 1024L
         private const val MAX_PART_RETRIES = 3
         private const val NOTIFY_BYTES = 512L * 1024L
+        private const val SPEED_CHECK_INTERVAL_MS = 5_000L
+        private const val SLOW_SPEED_THRESHOLD_BYTES_PER_SEC = 40L * 1024L
+        private const val SLOW_CHECK_COUNT = 3
+        private const val MIN_BYTES_BEFORE_SPEED_CHECK = 256L * 1024L
         private const val DOWNLOAD_TEMP_FILE_NAME = "webdav-update.apk"
         private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
     }

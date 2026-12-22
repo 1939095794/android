@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
 import androidx.compose.ui.graphics.Color
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
@@ -47,7 +48,13 @@ class UpdateDownloadWorker(
             return Result.success()
         }
 
-        setForeground(createForegroundInfo(0))
+        try {
+            setForeground(createForegroundInfo(0))
+        } catch (e: Exception) {
+            // A foreground-service start failure (e.g. missing notification permission) must not
+            // abort the download itself; the work continues as a plain background task.
+            Timber.w(e, "Failed to enter foreground; continuing background download")
+        }
 
         val result = manager.downloadAndInstall(
             info = info,
@@ -89,12 +96,16 @@ class UpdateDownloadWorker(
             .setProgress(100, percent, false)
             .setContentIntent(openAppPendingIntent())
             .build()
-        return ForegroundInfo(NOTIFICATION_ID, notification)
+        return ForegroundInfo(NOTIFICATION_ID, notification, FOREGROUND_SERVICE_TYPE_DATA_SYNC)
     }
 
     @SuppressLint("MissingPermission")
     private fun postCompletionNotification(result: UpdateInstallResult, versionName: String) {
         val notificationManager = NotificationManagerCompat.from(applicationContext)
+        if (!notificationManager.areNotificationsEnabled()) {
+            Timber.d("Notifications disabled; skipping completion notification")
+            return
+        }
         val text = when (result) {
             is UpdateInstallResult.Success -> applicationContext.getString(
                 BitwardenString.webdav_download_complete,
