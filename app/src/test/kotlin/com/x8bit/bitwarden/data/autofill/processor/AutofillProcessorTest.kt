@@ -366,11 +366,10 @@ class AutofillProcessorTest {
 
     @Suppress("MaxLineLength")
     @Test
-    fun `processSaveRequest should invoke intentSender callback when autofill enabled, has fill contexts, and parser returns Fillable`() {
+    fun `processSaveRequest should invoke empty callback and save in background when autofill enabled, has fill contexts, and parser returns Fillable`() {
         // Setup
-        val intentSender: IntentSender = mockk()
         val saveCallback: SaveCallback = mockk {
-            every { onSuccess(intentSender) } just runs
+            every { onSuccess() } just runs
         }
         val assistStructure: AssistStructure = mockk()
         val fillContext: FillContext = mockk {
@@ -396,12 +395,6 @@ class AutofillProcessorTest {
                 assistStructure = assistStructure,
             )
         } returns autofillRequest
-        every {
-            createAutofillSavedItemIntentSender(
-                autofillAppInfo = appInfo,
-                autofillSaveItem = autofillSaveItem,
-            )
-        } returns intentSender
 
         // Test
         autofillProcessor.processSaveRequest(
@@ -410,7 +403,8 @@ class AutofillProcessorTest {
             saveCallback = saveCallback,
         )
 
-        // Verify
+        // Verify: the system is acknowledged without an IntentSender so the app is not
+        // launched for a second confirmation; saving happens in the background.
         verify(exactly = 1) {
             settingsRepository.isAutofillSavePromptDisabled
             policyManager.getActivePolicies(PolicyType.ORGANIZATION_DATA_OWNERSHIP)
@@ -418,11 +412,10 @@ class AutofillProcessorTest {
                 autofillAppInfo = appInfo,
                 assistStructure = assistStructure,
             )
-            createAutofillSavedItemIntentSender(
-                autofillAppInfo = appInfo,
-                autofillSaveItem = autofillSaveItem,
-            )
-            saveCallback.onSuccess(intentSender)
+            saveCallback.onSuccess()
+        }
+        verify(exactly = 0) {
+            createAutofillSavedItemIntentSender(any(), any())
         }
     }
 
