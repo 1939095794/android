@@ -163,6 +163,13 @@
             android:theme="@style/AutofillCallbackTheme" />
 
         <activity
+            android:name=".AutofillSaveUnlockActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:theme="@style/AutofillSaveUnlockTheme" />
+
+        <activity
             android:name=".AuthCallbackActivity"
             android:exported="true"
             android:launchMode="singleTop"

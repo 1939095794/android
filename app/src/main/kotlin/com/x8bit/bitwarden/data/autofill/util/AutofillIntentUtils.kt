@@ -18,6 +18,7 @@ import com.bitwarden.data.autofill.util.AUTOFILL_SAVE_ITEM_DATA_KEY
 import com.bitwarden.data.autofill.util.AUTOFILL_SELECTION_DATA_KEY
 import com.bitwarden.ui.platform.util.getSafeParcelableExtra
 import com.x8bit.bitwarden.AutofillCallbackActivity
+import com.x8bit.bitwarden.AutofillSaveUnlockActivity
 import com.x8bit.bitwarden.MainActivity
 import com.x8bit.bitwarden.data.autofill.model.AutofillAppInfo
 import com.x8bit.bitwarden.data.autofill.model.AutofillCallbackData
@@ -90,6 +91,34 @@ fun createAutofillSavedItemIntentSender(
     val intent = Intent(
         autofillAppInfo.context,
         MainActivity::class.java,
+    )
+        .apply {
+            setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            putExtra(AUTOFILL_SAVE_ITEM_DATA_KEY, autofillSaveItem)
+        }
+
+    return PendingIntent
+        .getActivity(
+            autofillAppInfo.context,
+            Random.nextInt(),
+            intent,
+            PendingIntent.FLAG_CANCEL_CURRENT.toPendingIntentMutabilityFlag(),
+        )
+        .intentSender
+}
+
+/**
+ * Creates an [IntentSender] that opens a standalone unlock dialog for an autofill save.
+ * Once the user unlocks the vault there, the item is saved directly in the background,
+ * without navigating into the app's add/edit screen.
+ */
+fun createAutofillUnlockIntentSender(
+    autofillAppInfo: AutofillAppInfo,
+    autofillSaveItem: AutofillSaveItem,
+): IntentSender {
+    val intent = Intent(
+        autofillAppInfo.context,
+        AutofillSaveUnlockActivity::class.java,
     )
         .apply {
             setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)

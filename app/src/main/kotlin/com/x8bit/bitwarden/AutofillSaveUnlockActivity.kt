@@ -1,0 +1,270 @@
+package com.x8bit.bitwarden
+
+import android.os.Bundle
+import androidx.activity.compose.setContent
+import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
+import com.bitwarden.annotation.OmitFromCoverage
+import com.bitwarden.core.data.repository.model.DataState
+import com.bitwarden.ui.platform.manager.biometrics.model.BiometricsConfig
+import com.bitwarden.ui.platform.manager.biometrics.BiometricsManager
+import com.bitwarden.ui.platform.resource.BitwardenString
+import com.bitwarden.ui.platform.theme.BitwardenTheme
+import com.x8bit.bitwarden.data.auth.repository.AuthRepository
+import com.x8bit.bitwarden.data.autofill.manager.AutofillSaveManager
+import com.x8bit.bitwarden.data.autofill.util.getAutofillSaveItemOrNull
+import com.x8bit.bitwarden.data.vault.manager.VaultLockManager
+import com.x8bit.bitwarden.data.vault.repository.VaultRepository
+import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
+import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import javax.inject.Inject
+
+/**
+ * Standalone unlock dialog for saving an autofill entry while the vault is locked.
+ *
+ * Instead of launching the full app UI and asking the user to edit the item there,
+ * this activity shows a small unlock prompt on top of the app that requested the save.
+ * After a successful unlock the entry is saved directly in the background and the
+ * vault is locked again.
+ */
+@OmitFromCoverage
+@AndroidEntryPoint
+class AutofillSaveUnlockActivity : AppCompatActivity() {
+    @Inject
+    lateinit var vaultRepository: VaultRepository
+
+    @Inject
+    lateinit var authRepository: AuthRepository
+
+    @Inject
+    lateinit var autofillSaveManager: AutofillSaveManager
+
+    @Inject
+    lateinit var vaultLockManager: VaultLockManager
+
+    private var saveItem: com.x8bit.bitwarden.data.autofill.model.AutofillSaveItem? = null
+    private var canUseBiometrics: Boolean = false
+
+    private val passwordState = mutableStateOf("")
+    private val errorState = mutableStateOf<String?>(null)
+    private val busyState = mutableStateOf(false)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val item = intent.getAutofillSaveItemOrNull()
+        if (item == null) {
+            finish()
+            return
+        }
+        saveItem = item
+        val account = authRepository.userStateFlow.value?.activeAccount
+        canUseBiometrics = account?.isBiometricsEnabled == true &&
+            authRepository.getOrCreateCipher(account.userId) != null
+        setContent {
+            BitwardenTheme {
+                UnlockSaveDialog(
+                    canUseBiometrics = canUseBiometrics,
+                    busyState = busyState,
+                    errorState = errorState,
+                    passwordState = passwordState,
+                    onUnlockWithMasterPassword = ::unlockWithMasterPassword,
+                    onUnlockWithBiometrics = ::unlockWithBiometrics,
+                    onCancel = { finish() },
+                )
+            }
+        }
+    }
+
+    private fun unlockWithMasterPassword() {
+        val password = passwordState.value
+        if (password.isEmpty() || busyState.value) return
+        errorState.value = null
+        busyState.value = true
+        lifecycleScope.launch {
+            val result = vaultRepository.unlockVaultWithMasterPassword(password)
+            handleUnlockResult(result)
+        }
+    }
+
+    private fun unlockWithBiometrics() {
+        if (busyState.value) return
+        val account = authRepository.userStateFlow.value?.activeAccount ?: return
+        val cipher = authRepository.getOrCreateCipher(account.userId) ?: return
+        errorState.value = null
+        val biometricsManager = BiometricsManager.create(
+            activity = this,
+            config = BiometricsConfig(
+                promptTitleRes = BitwardenString.bitwarden,
+                biometricsPromptDescriptionRes = BitwardenString.biometrics_direction,
+                isDeviceCredentialAllowedForBiometrics = false,
+            ),
+        )
+        biometricsManager.promptBiometrics(
+            onSuccess = { unlockedCipher ->
+                busyState.value = true
+                lifecycleScope.launch {
+                    val result = vaultRepository.unlockVaultWithBiometrics(unlockedCipher)
+                    handleUnlockResult(result)
+                }
+            },
+            onCancel = { },
+            onLockOut = { errorState.value = "生物识别已锁定，请使用主密码" },
+            onError = { errorState.value = "生物识别失败，请使用主密码" },
+            cipher = cipher,
+        )
+    }
+
+    private fun handleUnlockResult(result: VaultUnlockResult) {
+        if (result is VaultUnlockResult.Success) {
+            saveAfterUnlock()
+        } else {
+            busyState.value = false
+            errorState.value = "主密码不正确，请重试"
+        }
+    }
+
+    private fun saveAfterUnlock() {
+        val item = saveItem ?: run {
+            busyState.value = false
+            finish()
+            return
+        }
+        val activeUserId = authRepository.userStateFlow.value?.activeUserId
+        lifecycleScope.launch {
+            // Keep a subscriber alive so the vault re-decrypts its ciphers after unlocking.
+            val keepAlive = launch {
+                vaultRepository.vaultDataStateFlow.collect { }
+            }
+            withTimeoutOrNull(WAIT_FOR_DECRYPT_TIMEOUT_MS) {
+                vaultRepository.decryptCipherListResultStateFlow.first { it is DataState.Loaded }
+            }
+            autofillSaveManager.saveInBackground(
+                context = applicationContext,
+                autofillSaveItem = item,
+            ) {
+                runOnUiThread {
+                    keepAlive.cancel()
+                    if (activeUserId != null && vaultLockManager.isVaultUnlocked(activeUserId)) {
+                        vaultLockManager.lockVaultForCurrentUser(isUserInitiated = false)
+                    }
+                    busyState.value = false
+                    finish()
+                }
+            }
+        }
+    }
+}
+
+private const val WAIT_FOR_DECRYPT_TIMEOUT_MS: Long = 5_000L
+
+@Composable
+private fun UnlockSaveDialog(
+    canUseBiometrics: Boolean,
+    busyState: androidx.compose.runtime.MutableState<Boolean>,
+    errorState: androidx.compose.runtime.MutableState<String?>,
+    passwordState: androidx.compose.runtime.MutableState<String>,
+    onUnlockWithMasterPassword: () -> Unit,
+    onUnlockWithBiometrics: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Card(shape = RoundedCornerShape(24.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "保存到 Bitwarden",
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+                Text(
+                    text = "密码库已锁定，请先解锁以保存此账号。",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                OutlinedTextField(
+                    value = passwordState.value,
+                    onValueChange = {
+                        passwordState.value = it
+                        errorState.value = null
+                    },
+                    label = { Text("主密码") },
+                    singleLine = true,
+                    enabled = !busyState.value,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { onUnlockWithMasterPassword() }),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                errorState.value?.let { message ->
+                    Text(
+                        text = message,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Button(
+                    onClick = onUnlockWithMasterPassword,
+                    enabled = !busyState.value && passwordState.value.isNotEmpty(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(if (busyState.value) "正在解锁并保存…" else "解锁并保存")
+                }
+                if (canUseBiometrics) {
+                    OutlinedButton(
+                        onClick = onUnlockWithBiometrics,
+                        enabled = !busyState.value,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("使用生物识别解锁")
+                    }
+                }
+                TextButton(
+                    onClick = onCancel,
+                    modifier = Modifier.align(Alignment.End),
+                ) {
+                    Text("取消")
+                }
+            }
+        }
+    }
+}

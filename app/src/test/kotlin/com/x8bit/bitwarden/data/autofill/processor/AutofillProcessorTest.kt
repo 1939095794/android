@@ -18,6 +18,7 @@ import com.x8bit.bitwarden.data.auth.repository.model.UserState
 import com.x8bit.bitwarden.data.autofill.builder.FillResponseBuilder
 import com.x8bit.bitwarden.data.autofill.builder.FilledDataBuilder
 import com.x8bit.bitwarden.data.autofill.builder.SaveInfoBuilder
+import com.x8bit.bitwarden.data.autofill.manager.AutofillSaveManager
 import com.x8bit.bitwarden.data.autofill.model.AutofillAppInfo
 import com.x8bit.bitwarden.data.autofill.model.AutofillPartition
 import com.x8bit.bitwarden.data.autofill.model.AutofillRequest
@@ -25,6 +26,7 @@ import com.x8bit.bitwarden.data.autofill.model.AutofillSaveItem
 import com.x8bit.bitwarden.data.autofill.model.FilledData
 import com.x8bit.bitwarden.data.autofill.parser.AutofillParser
 import com.x8bit.bitwarden.data.platform.manager.ciphermatching.CipherMatchingManager
+import com.x8bit.bitwarden.data.autofill.util.createAutofillUnlockIntentSender
 import com.x8bit.bitwarden.data.autofill.util.createAutofillSavedItemIntentSender
 import com.x8bit.bitwarden.data.autofill.util.toAutofillSaveItem
 import com.x8bit.bitwarden.data.platform.manager.PolicyManager
@@ -66,6 +68,7 @@ class AutofillProcessorTest {
     private val cipherMatchingManager: CipherMatchingManager = mockk()
     private val authRepository: AuthRepository = mockk()
     private val vaultLockManager: VaultLockManager = mockk()
+    private val autofillSaveManager: AutofillSaveManager = mockk()
     private val userState: UserState = mockk {
         every { activeUserId } returns USER_ID
     }
@@ -83,7 +86,11 @@ class AutofillProcessorTest {
     @BeforeEach
     fun setup() {
         mockkStatic(::createAutofillSavedItemIntentSender)
+        mockkStatic(::createAutofillUnlockIntentSender)
         mockkStatic(AutofillRequest.Fillable::toAutofillSaveItem)
+        every {
+            autofillSaveManager.saveInBackground(any(), any(), any())
+        } just runs
 
         autofillProcessor = AutofillProcessorImpl(
             dispatcherManager = dispatcherManager,
@@ -97,12 +104,14 @@ class AutofillProcessorTest {
             cipherMatchingManager = cipherMatchingManager,
             authRepository = authRepository,
             vaultLockManager = vaultLockManager,
+            autofillSaveManager = autofillSaveManager,
         )
     }
 
     @AfterEach
     fun teardown() {
         unmockkStatic(::createAutofillSavedItemIntentSender)
+        unmockkStatic(::createAutofillUnlockIntentSender)
         unmockkStatic(AutofillRequest.Fillable::toAutofillSaveItem)
     }
 
@@ -430,8 +439,12 @@ class AutofillProcessorTest {
             )
             saveCallback.onSuccess()
         }
+        verify(exactly = 1) {
+            autofillSaveManager.saveInBackground(any(), any(), any())
+        }
         verify(exactly = 0) {
             createAutofillSavedItemIntentSender(any(), any())
+            createAutofillUnlockIntentSender(any(), any())
         }
     }
 
@@ -670,6 +683,74 @@ class AutofillProcessorTest {
         every { authRepository.userStateFlow } returns userStateFlow
         every { vaultLockManager.isVaultUnlocked(USER_ID) } returns false
         every {
+            createAutofillUnlockIntentSender(
+                autofillAppInfo = appInfo,
+                autofillSaveItem = autofillSaveItem,
+            )
+        } returns intentSender
+
+        // Test
+        autofillProcessor.processSaveRequest(
+            autofillAppInfo = appInfo,
+            request = saveRequest,
+            saveCallback = saveCallback,
+        )
+        testDispatcher.scheduler.runCurrent()
+
+        // Verify: locked vault shows the standalone unlock dialog instead of opening the app.
+        verify(exactly = 1) {
+            saveCallback.onSuccess(intentSender)
+            createAutofillUnlockIntentSender(
+                autofillAppInfo = appInfo,
+                autofillSaveItem = autofillSaveItem,
+            )
+        }
+        verify(exactly = 0) {
+            createAutofillSavedItemIntentSender(any(), any())
+        }
+        coVerify(exactly = 0) {
+            vaultRepository.createCipher(any())
+            vaultRepository.updateCipher(any(), any())
+        }
+    }
+
+    @Suppress("MaxLineLength")
+    @Test
+    fun `processSaveRequest should fall back to app intent when no user is signed in`() {
+        // Setup
+        val intentSender: IntentSender = mockk()
+        val saveCallback: SaveCallback = mockk {
+            every { onSuccess(any()) } just runs
+        }
+        val assistStructure: AssistStructure = mockk()
+        val fillContext: FillContext = mockk {
+            every { structure } returns assistStructure
+        }
+        val saveRequest: SaveRequest = mockk {
+            every { fillContexts } returns listOf(fillContext)
+        }
+        val autofillPartition: AutofillPartition = mockk()
+        val autofillSaveItem: AutofillSaveItem = mockk()
+        val autofillRequest: AutofillRequest.Fillable = mockk {
+            every { packageName } returns PACKAGE_NAME
+            every { partition } returns autofillPartition
+            every { toAutofillSaveItem() } returns autofillSaveItem
+        }
+        every { settingsRepository.isAutofillSavePromptDisabled } returns false
+        every {
+            policyManager.getActivePolicies(PolicyType.ORGANIZATION_DATA_OWNERSHIP)
+        } returns emptyList()
+        every {
+            parser.parse(
+                autofillAppInfo = appInfo,
+                assistStructure = assistStructure,
+            )
+        } returns autofillRequest
+        val emptyUserStateFlow: StateFlow<UserState?> = mockk {
+            every { value } returns null
+        }
+        every { authRepository.userStateFlow } returns emptyUserStateFlow
+        every {
             createAutofillSavedItemIntentSender(
                 autofillAppInfo = appInfo,
                 autofillSaveItem = autofillSaveItem,
@@ -684,9 +765,12 @@ class AutofillProcessorTest {
         )
         testDispatcher.scheduler.runCurrent()
 
-        // Verify: locked vault cannot encrypt in the background, so the app is opened instead.
+        // Verify: without an account there is nothing to unlock, so the app is opened.
         verify(exactly = 1) {
             saveCallback.onSuccess(intentSender)
+        }
+        verify(exactly = 0) {
+            createAutofillUnlockIntentSender(any(), any())
         }
         coVerify(exactly = 0) {
             vaultRepository.createCipher(any())

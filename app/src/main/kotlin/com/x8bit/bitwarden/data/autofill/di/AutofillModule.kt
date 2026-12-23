@@ -17,6 +17,7 @@ import com.x8bit.bitwarden.data.autofill.manager.AutofillEnabledManager
 import com.x8bit.bitwarden.data.autofill.manager.AutofillEnabledManagerImpl
 import com.x8bit.bitwarden.data.autofill.manager.AutofillPromptManager
 import com.x8bit.bitwarden.data.autofill.manager.AutofillPromptManagerImpl
+import com.x8bit.bitwarden.data.autofill.manager.AutofillSaveManager
 import com.x8bit.bitwarden.data.autofill.manager.AutofillTotpManager
 import com.x8bit.bitwarden.data.autofill.manager.AutofillTotpManagerImpl
 import com.x8bit.bitwarden.data.autofill.manager.browser.BrowserAutofillDialogManager
@@ -179,6 +180,7 @@ object AutofillModule {
         cipherMatchingManager: CipherMatchingManager,
         authRepository: AuthRepository,
         vaultLockManager: VaultLockManager,
+        autofillSaveManager: AutofillSaveManager,
     ): AutofillProcessor =
         AutofillProcessorImpl(
             dispatcherManager = dispatcherManager,
@@ -192,6 +194,7 @@ object AutofillModule {
             cipherMatchingManager = cipherMatchingManager,
             authRepository = authRepository,
             vaultLockManager = vaultLockManager,
+            autofillSaveManager = autofillSaveManager,
         )
 
     @Singleton
