@@ -1,6 +1,5 @@
 package com.x8bit.bitwarden.data.credentials.manager
 
-import android.util.Base64
 import androidx.credentials.CreatePublicKeyCredentialRequest
 import androidx.credentials.GetPublicKeyCredentialOption
 import androidx.credentials.exceptions.GetCredentialUnknownException
@@ -51,6 +50,7 @@ import kotlinx.coroutines.flow.fold
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import timber.log.Timber
+import java.util.Base64
 import java.nio.ByteBuffer
 import java.util.UUID
 
@@ -257,14 +257,14 @@ class BitwardenCredentialManagerImpl(
             }
 
         // 快速路径：直接用已解密的 CipherListView 元数据构造条目，跳过 Rust SDK 发现与
-        // 逐条 getCipher 解密；仅当无 allowCredentials 精确过滤时启用，保证语义一致。
+        // 逐条 getCipher 解密；按 rpId 与 allowCredentials 精确过滤，保证语义一致。
         val fastCipherListViews = vaultRepository
             .decryptCipherListResultStateFlow
             .value
             .data
             ?.successes
             .orEmpty()
-        val discoveredCredentials = if (allowedCredentials.isEmpty() && fastCipherListViews.isNotEmpty()) {
+        val discoveredCredentials = if (fastCipherListViews.isNotEmpty()) {
             fastCipherListViews
                 .toDiscoveredFido2AutofillViews(relyingPartyIds)
                 .filterAllowedCredentialsIfNecessary(allowedCredentials)
@@ -307,7 +307,7 @@ class BitwardenCredentialManagerImpl(
     /**
      * 快速路径：直接从已解密的 CipherListView 列表构造通行密钥条目所需数据，
      * 完全跳过 Rust SDK 的 silentlyDiscoverCredentials 与逐条 CipherView 解密。
-     * 仅当请求未指定 allowCredentials 过滤（或列表为空）时使用，避免遗漏精确过滤语义。
+     * 支持 allowCredentials 过滤：与 Rust SDK 的 findCredentials 一致，按 rpId 与 credentialId 匹配。
      */
     private fun List<CipherListView>.toDiscoveredFido2AutofillViews(
         relyingPartyIds: Set<String>,
@@ -353,17 +353,22 @@ class BitwardenCredentialManagerImpl(
     }
     private fun List<Fido2CredentialAutofillView>.filterAllowedCredentialsIfNecessary(
         allowedCredentialIds: List<String>,
-    ): List<Fido2CredentialAutofillView> = if (allowedCredentialIds.isEmpty()) {
-        this
-    } else {
-        this.filter {
-            Base64
-                .encodeToString(
-                    it.credentialId,
-                    Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING,
-                ) in allowedCredentialIds
+    ): List<Fido2CredentialAutofillView> {
+        if (allowedCredentialIds.isEmpty()) return this
+        val allowedIdBytes = allowedCredentialIds.mapNotNull { it.toBase64UrlBytesOrNull() }
+        return filter { view ->
+            allowedIdBytes.any { it.contentEquals(view.credentialId) }
         }
     }
+
+    /**
+     * Decodes a WebAuthn allowCredentials id (standard or URL-safe Base64, padded or not)
+     * into raw bytes for exact comparison with the locally stored credential id.
+     */
+    private fun String.toBase64UrlBytesOrNull(): ByteArray? = runCatching {
+        val decoder = if (contains('-') || contains('_')) Base64.getUrlDecoder() else Base64.getDecoder()
+        decoder.decode(this)
+    }.getOrNull()
 
     private suspend fun registerFido2CredentialForUnprivilegedApp(
         userId: String,
