@@ -25,6 +25,7 @@ import com.bitwarden.vault.CipherListView
 import com.bitwarden.vault.CipherView
 import com.x8bit.bitwarden.data.autofill.util.isActiveWithCopyablePassword
 import com.x8bit.bitwarden.data.autofill.util.isActiveWithFido2Credentials
+import com.x8bit.bitwarden.data.autofill.util.login
 import com.x8bit.bitwarden.data.credentials.builder.CredentialEntryBuilder
 import com.x8bit.bitwarden.data.credentials.model.Fido2CredentialAssertionResult
 import com.x8bit.bitwarden.data.credentials.model.Fido2RegisterCredentialResult
@@ -48,11 +49,13 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.fold
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import timber.log.Timber
+import java.nio.ByteBuffer
+import java.util.UUID
 
 private const val DAL_ROUTE = ".well-known/assetlinks.json"
+private const val B64_PREFIX = "b64."
 
 /**
  * Primary implementation of [BitwardenCredentialManager].
@@ -253,30 +256,43 @@ class BitwardenCredentialManagerImpl(
                     .orEmpty()
             }
 
-        // 多个 relyingPartyId 并发发现，并加超时避免串行等待导致弹窗卡顿。
-        val discoveredCredentials = coroutineScope {
-            relyingPartyIds
-                .map { relyingPartyId ->
-                    async {
+        // 快速路径：直接用已解密的 CipherListView 元数据构造条目，跳过 Rust SDK 发现与
+        // 逐条 getCipher 解密；仅当无 allowCredentials 精确过滤时启用，保证语义一致。
+        val fastCipherListViews = vaultRepository
+            .decryptCipherListResultStateFlow
+            .value
+            .data
+            ?.successes
+            .orEmpty()
+        val discoveredCredentials = if (allowedCredentials.isEmpty() && fastCipherListViews.isNotEmpty()) {
+            fastCipherListViews
+                .toDiscoveredFido2AutofillViews(relyingPartyIds)
+                .filterAllowedCredentialsIfNecessary(allowedCredentials)
+        } else {
+            coroutineScope {
+                relyingPartyIds
+                    .map { relyingPartyId ->
+                        async {
                             vaultSdkSource
                                 .silentlyDiscoverCredentials(
                                     userId = userId,
                                     fido2CredentialStore = fido2CredentialStore,
                                     relyingPartyId = relyingPartyId,
                                     userHandle = null,
-                            ).fold(
-                            onSuccess = { it },
-                            onFailure = {
-                                Timber.e(it, "Failed to discover credentials.")
-                                emptyList()
-                            },
-                            )
+                                ).fold(
+                                    onSuccess = { it },
+                                    onFailure = {
+                                        Timber.e(it, "Failed to discover credentials.")
+                                        emptyList()
+                                    },
+                                )
+                        }
                     }
-                }
-                .awaitAll()
-                .flatten()
+                    .awaitAll()
+                    .flatten()
+            }
+                .filterAllowedCredentialsIfNecessary(allowedCredentials)
         }
-            .filterAllowedCredentialsIfNecessary(allowedCredentials)
 
         return credentialEntryBuilder
             .buildPublicKeyCredentialEntries(
@@ -288,6 +304,53 @@ class BitwardenCredentialManagerImpl(
             .asSuccess()
     }
 
+    /**
+     * 快速路径：直接从已解密的 CipherListView 列表构造通行密钥条目所需数据，
+     * 完全跳过 Rust SDK 的 silentlyDiscoverCredentials 与逐条 CipherView 解密。
+     * 仅当请求未指定 allowCredentials 过滤（或列表为空）时使用，避免遗漏精确过滤语义。
+     */
+    private fun List<CipherListView>.toDiscoveredFido2AutofillViews(
+        relyingPartyIds: Set<String>,
+    ): List<Fido2CredentialAutofillView> = this
+        .filter { it.isActiveWithFido2Credentials }
+        .flatMap { cipherListView ->
+            val cipherId = cipherListView.id.orEmpty()
+            cipherListView.login
+                ?.fido2Credentials
+                .orEmpty()
+                .filter { it.rpId in relyingPartyIds }
+                .mapNotNull { cred ->
+                    val credId = cred.credentialId.toGuidBytesOrNull() ?: return@mapNotNull null
+                    Fido2CredentialAutofillView(
+                        credentialId = credId,
+                        cipherId = cipherId,
+                        rpId = cred.rpId,
+                        userNameForUi = cred.userName.orEmpty(),
+                        userHandle = cred.userHandle?.toGuidBytesOrNull() ?: byteArrayOf(),
+                        hasCounter = cred.counter.toIntOrNull().orZero() > 0,
+                    )
+                }
+        }
+
+    private fun Int?.orZero(): Int = this ?: 0
+
+    /**
+     * Mirrors the Rust SDK string_to_guid_bytes: b64. prefixed values are URL-safe Base64,
+     * all others are UUIDs encoded as 16 big-endian bytes.
+     */
+    private fun String.toGuidBytesOrNull(): ByteArray? = if (startsWith(B64_PREFIX)) {
+        runCatching { java.util.Base64.getUrlDecoder().decode(removePrefix(B64_PREFIX)) }.getOrNull()
+    } else {
+        runCatching {
+            UUID.fromString(this).let { uuid ->
+                ByteBuffer
+                    .allocate(16)
+                    .putLong(uuid.mostSignificantBits)
+                    .putLong(uuid.leastSignificantBits)
+                    .array()
+            }
+        }.getOrNull()
+    }
     private fun List<Fido2CredentialAutofillView>.filterAllowedCredentialsIfNecessary(
         allowedCredentialIds: List<String>,
     ): List<Fido2CredentialAutofillView> = if (allowedCredentialIds.isEmpty()) {
