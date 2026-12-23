@@ -37,11 +37,17 @@ class CipherMatchingManagerImpl(
         cipherListViews: List<CipherListView>,
         matchUri: String,
     ): List<CipherListView> {
+        // Equivalent domains are only an optional hint for matching. If they are unavailable
+        // (for example a self-hosted/WebDAV vault that never provides domain data, or the flow
+        // is still loading), fall back to matching without them instead of giving up entirely.
         val equivalentDomainsData = vaultRepository
             .domainsStateFlow
             .mapNotNull { it.data }
             .firstWithTimeoutOrNull(timeMillis = GET_DOMAINS_TIMEOUT_MS)
-            ?: return emptyList()
+            ?: DomainsData(
+                equivalentDomains = emptyList(),
+                globalEquivalentDomains = emptyList(),
+            )
 
         val isAndroidApp = matchUri.isAndroidApp()
         val defaultUriMatchType = settingsRepository.defaultUriMatchType.toSdkUriMatchType()

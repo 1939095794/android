@@ -250,7 +250,7 @@ class AutofillProcessorImpl(
      */
     private suspend fun findMatchingCipherId(item: AutofillSaveItem.Login): String? {
         val uri = item.uri?.takeIf { it.isNotBlank() } ?: return null
-        val matchUri = if (uri.startsWith("http://") || uri.startsWith("https://")) {
+        val matchUri = if (uri.startsWith("http://") || uri.startsWith("https://") || uri.startsWith("androidapp://")) {
             uri
         } else {
             "https://$uri"
@@ -377,7 +377,7 @@ class AutofillProcessorImpl(
     private suspend fun isMatchingVaultItem(request: AutofillRequest.Fillable): Boolean {
         val partition = request.partition as? AutofillPartition.Login ?: return false
         val uri = request.uri ?: return false
-        val matchUri = if (uri.startsWith("http://") || uri.startsWith("https://")) {
+        val matchUri = if (uri.startsWith("http://") || uri.startsWith("https://") || uri.startsWith("androidapp://")) {
             uri
         } else {
             "https://$uri"

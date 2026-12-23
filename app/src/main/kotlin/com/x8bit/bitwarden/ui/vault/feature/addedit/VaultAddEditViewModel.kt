@@ -590,7 +590,7 @@ class VaultAddEditViewModel @AssistedInject constructor(
         val saveItem = state.autofillSaveItem as? AutofillSaveItem.Login ?: return null
         val savedUri = saveItem.uri ?: return null
         // The save value has its scheme stripped; restore it for URI matching.
-        val matchUri = if (savedUri.startsWith("http://") || savedUri.startsWith("https://")) {
+        val matchUri = if (savedUri.startsWith("http://") || savedUri.startsWith("https://") || savedUri.startsWith("androidapp://")) {
             savedUri
         } else {
             "https://$savedUri"

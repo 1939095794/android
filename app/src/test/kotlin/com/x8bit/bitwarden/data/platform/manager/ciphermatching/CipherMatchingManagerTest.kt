@@ -209,12 +209,17 @@ class CipherMatchingManagerTest {
         )
     }
 
+    @Suppress("MaxLineLength")
     @Test
-    fun `filterCiphersForMatches should return an empty list when retrieving domains times out`() =
+    fun `filterCiphersForMatches should fall back to direct matching when retrieving domains times out`() =
         runTest {
             // Setup
             val uri = "google.com"
             mutableDomainsStateFlow.value = DataState.Loading
+            setupMocksForMatchingCiphers(
+                isAndroidApp = false,
+                uri = uri,
+            )
 
             // Test
             val actual = async {
@@ -231,7 +236,17 @@ class CipherMatchingManagerTest {
 
             // Verify
             assertTrue(actual.isCompleted)
-            assertEquals(emptyList<CipherListView>(), actual.await())
+            assertEquals(
+                listOf(
+                    defaultMatchCipher,
+                    exactMatchCipher,
+                    hostMatchCipher,
+                    hostNoPortMatchCipher,
+                    regexMatchCipher,
+                    startsWithMatchCipher,
+                ),
+                actual.await(),
+            )
         }
 
     @Suppress("MaxLineLength")
