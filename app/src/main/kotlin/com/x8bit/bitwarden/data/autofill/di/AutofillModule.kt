@@ -38,6 +38,7 @@ import com.x8bit.bitwarden.data.platform.manager.ciphermatching.CipherMatchingMa
 import com.x8bit.bitwarden.data.platform.manager.clipboard.BitwardenClipboardManager
 import com.x8bit.bitwarden.data.platform.manager.event.OrganizationEventManager
 import com.x8bit.bitwarden.data.platform.repository.SettingsRepository
+import com.x8bit.bitwarden.data.vault.manager.VaultLockManager
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import dagger.Module
 import dagger.Provides
@@ -176,6 +177,8 @@ object AutofillModule {
         settingsRepository: SettingsRepository,
         vaultRepository: VaultRepository,
         cipherMatchingManager: CipherMatchingManager,
+        authRepository: AuthRepository,
+        vaultLockManager: VaultLockManager,
     ): AutofillProcessor =
         AutofillProcessorImpl(
             dispatcherManager = dispatcherManager,
@@ -187,6 +190,8 @@ object AutofillModule {
             settingsRepository = settingsRepository,
             vaultRepository = vaultRepository,
             cipherMatchingManager = cipherMatchingManager,
+            authRepository = authRepository,
+            vaultLockManager = vaultLockManager,
         )
 
     @Singleton

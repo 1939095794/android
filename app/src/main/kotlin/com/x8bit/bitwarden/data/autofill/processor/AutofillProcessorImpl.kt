@@ -30,12 +30,15 @@ import com.x8bit.bitwarden.data.autofill.model.AutofillRequest
 import com.x8bit.bitwarden.data.autofill.model.AutofillSaveItem
 import com.x8bit.bitwarden.data.autofill.model.AutofillView
 import com.x8bit.bitwarden.data.autofill.parser.AutofillParser
+import com.x8bit.bitwarden.data.auth.repository.AuthRepository
+import com.x8bit.bitwarden.data.autofill.util.createAutofillSavedItemIntentSender
 import com.x8bit.bitwarden.data.autofill.util.login
 import com.x8bit.bitwarden.data.autofill.util.toAutofillSaveItem
 import com.x8bit.bitwarden.data.platform.manager.PolicyManager
 import com.x8bit.bitwarden.data.platform.manager.ciphermatching.CipherMatchingManager
 import com.x8bit.bitwarden.data.platform.repository.SettingsRepository
 import com.x8bit.bitwarden.data.platform.util.isActive
+import com.x8bit.bitwarden.data.vault.manager.VaultLockManager
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.data.vault.repository.model.CreateCipherResult
 import com.x8bit.bitwarden.data.vault.manager.model.GetCipherResult
@@ -61,6 +64,8 @@ class AutofillProcessorImpl(
     private val settingsRepository: SettingsRepository,
     private val vaultRepository: VaultRepository,
     private val cipherMatchingManager: CipherMatchingManager,
+    private val authRepository: AuthRepository,
+    private val vaultLockManager: VaultLockManager,
 ) : AutofillProcessor {
 
     /**
@@ -130,20 +135,34 @@ class AutofillProcessorImpl(
                 (autofillRequest as? AutofillRequest.Fillable)?.toAutofillSaveItem()
             }
 
-        if (autofillSaveItem != null) {
+        if (autofillSaveItem == null) {
+            saveCallback.onSuccess()
+            return
+        }
+
+        val activeUserId = authRepository.userStateFlow.value?.activeUserId
+        if (activeUserId != null && vaultLockManager.isVaultUnlocked(activeUserId)) {
             // Save directly into the vault in the background so the user is no longer sent
-            // into the app to confirm the same credentials a second time.
+            // into the app to confirm the same credentials a second time. This is only
+            // possible while the vault is unlocked, because locking destroys the user's
+            // in-memory SDK crypto client needed to encrypt the new cipher.
             scope.launch {
                 saveAutofillItemInBackground(
                     context = autofillAppInfo.context,
                     autofillSaveItem = autofillSaveItem,
                 )
             }
+            saveCallback.onSuccess()
+        } else {
+            // The vault is locked (or there is no active user): fall back to the original
+            // flow that opens the app so the user can unlock and save the item there.
+            saveCallback.onSuccess(
+                createAutofillSavedItemIntentSender(
+                    autofillAppInfo = autofillAppInfo,
+                    autofillSaveItem = autofillSaveItem,
+                ),
+            )
         }
-
-        // Acknowledge the system save prompt immediately without an IntentSender; an
-        // IntentSender is what used to launch the app for a second confirmation.
-        saveCallback.onSuccess()
     }
 
     /**

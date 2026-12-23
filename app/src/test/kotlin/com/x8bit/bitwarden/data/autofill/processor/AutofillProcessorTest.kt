@@ -13,6 +13,8 @@ import android.service.autofill.SaveRequest
 import com.bitwarden.core.data.manager.dispatcher.FakeDispatcherManager
 import com.bitwarden.policies.Policy
 import com.bitwarden.policies.PolicyType
+import com.x8bit.bitwarden.data.auth.repository.AuthRepository
+import com.x8bit.bitwarden.data.auth.repository.model.UserState
 import com.x8bit.bitwarden.data.autofill.builder.FillResponseBuilder
 import com.x8bit.bitwarden.data.autofill.builder.FilledDataBuilder
 import com.x8bit.bitwarden.data.autofill.builder.SaveInfoBuilder
@@ -27,6 +29,7 @@ import com.x8bit.bitwarden.data.autofill.util.createAutofillSavedItemIntentSende
 import com.x8bit.bitwarden.data.autofill.util.toAutofillSaveItem
 import com.x8bit.bitwarden.data.platform.manager.PolicyManager
 import com.x8bit.bitwarden.data.platform.repository.SettingsRepository
+import com.x8bit.bitwarden.data.vault.manager.VaultLockManager
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import io.mockk.clearMocks
 import io.mockk.coEvery
@@ -39,6 +42,7 @@ import io.mockk.runs
 import io.mockk.slot
 import io.mockk.unmockkStatic
 import io.mockk.verify
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AfterEach
@@ -60,6 +64,14 @@ class AutofillProcessorTest {
     private val settingsRepository: SettingsRepository = mockk()
     private val vaultRepository: VaultRepository = mockk()
     private val cipherMatchingManager: CipherMatchingManager = mockk()
+    private val authRepository: AuthRepository = mockk()
+    private val vaultLockManager: VaultLockManager = mockk()
+    private val userState: UserState = mockk {
+        every { activeUserId } returns USER_ID
+    }
+    private val userStateFlow: StateFlow<UserState?> = mockk {
+        every { value } returns userState
+    }
 
     private val appInfo: AutofillAppInfo = AutofillAppInfo(
         context = mockk(),
@@ -83,6 +95,8 @@ class AutofillProcessorTest {
             settingsRepository = settingsRepository,
             vaultRepository = vaultRepository,
             cipherMatchingManager = cipherMatchingManager,
+            authRepository = authRepository,
+            vaultLockManager = vaultLockManager,
         )
     }
 
@@ -395,6 +409,8 @@ class AutofillProcessorTest {
                 assistStructure = assistStructure,
             )
         } returns autofillRequest
+        every { authRepository.userStateFlow } returns userStateFlow
+        every { vaultLockManager.isVaultUnlocked(USER_ID) } returns true
 
         // Test
         autofillProcessor.processSaveRequest(
@@ -618,6 +634,66 @@ class AutofillProcessorTest {
             filledDataBuilder.build(autofillRequest = autofillRequest)
         }
     }
+
+    @Suppress("MaxLineLength")
+    @Test
+    fun `processSaveRequest should fall back to app intent when vault is locked`() {
+        // Setup
+        val intentSender: IntentSender = mockk()
+        val saveCallback: SaveCallback = mockk {
+            every { onSuccess(any()) } just runs
+        }
+        val assistStructure: AssistStructure = mockk()
+        val fillContext: FillContext = mockk {
+            every { structure } returns assistStructure
+        }
+        val saveRequest: SaveRequest = mockk {
+            every { fillContexts } returns listOf(fillContext)
+        }
+        val autofillPartition: AutofillPartition = mockk()
+        val autofillSaveItem: AutofillSaveItem = mockk()
+        val autofillRequest: AutofillRequest.Fillable = mockk {
+            every { packageName } returns PACKAGE_NAME
+            every { partition } returns autofillPartition
+            every { toAutofillSaveItem() } returns autofillSaveItem
+        }
+        every { settingsRepository.isAutofillSavePromptDisabled } returns false
+        every {
+            policyManager.getActivePolicies(PolicyType.ORGANIZATION_DATA_OWNERSHIP)
+        } returns emptyList()
+        every {
+            parser.parse(
+                autofillAppInfo = appInfo,
+                assistStructure = assistStructure,
+            )
+        } returns autofillRequest
+        every { authRepository.userStateFlow } returns userStateFlow
+        every { vaultLockManager.isVaultUnlocked(USER_ID) } returns false
+        every {
+            createAutofillSavedItemIntentSender(
+                autofillAppInfo = appInfo,
+                autofillSaveItem = autofillSaveItem,
+            )
+        } returns intentSender
+
+        // Test
+        autofillProcessor.processSaveRequest(
+            autofillAppInfo = appInfo,
+            request = saveRequest,
+            saveCallback = saveCallback,
+        )
+        testDispatcher.scheduler.runCurrent()
+
+        // Verify: locked vault cannot encrypt in the background, so the app is opened instead.
+        verify(exactly = 1) {
+            saveCallback.onSuccess(intentSender)
+        }
+        coVerify(exactly = 0) {
+            vaultRepository.createCipher(any())
+            vaultRepository.updateCipher(any(), any())
+        }
+    }
 }
 
+private const val USER_ID: String = "user-id-1"
 private const val PACKAGE_NAME: String = "com.google"
