@@ -18,6 +18,7 @@ import com.x8bit.bitwarden.data.credentials.manager.EXTRA_KEY_USER_ID
 import com.x8bit.bitwarden.data.credentials.manager.UNLOCK_ACCOUNT_ACTION
 import com.x8bit.bitwarden.data.credentials.util.getCreateCredentialRequestOrNull
 import dagger.hilt.android.AndroidEntryPoint
+import timber.log.Timber
 
 /**
  * Transparent trampoline activity for handling credential provider operations.
@@ -56,6 +57,7 @@ class CredentialProviderActivity : ComponentActivity() {
     private val saveUnlockLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
+        Timber.d("saveUnlock result: code=${result.resultCode}, hasData=${result.data != null}")
         // Forward result (CreatePasswordResponse / cancellation) back to Credential Manager.
         setResult(result.resultCode, result.data)
         finish()
@@ -67,6 +69,7 @@ class CredentialProviderActivity : ComponentActivity() {
     private val unlockOnlyLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
+        Timber.d("unlockOnly result: code=${result.resultCode}, hasData=${result.data != null}")
         setResult(result.resultCode, result.data)
         finish()
     }
@@ -145,7 +148,8 @@ class CredentialProviderActivity : ComponentActivity() {
             ?.takeIf { it.isNotBlank() }
             ?: createRequest.callingAppInfo.packageName.toAndroidAppUriString()
         val saveIntent = Intent(this, AutofillSaveUnlockActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            // No NEW_TASK: the child must stay in this Activity's task so its result can be
+            // delivered back through saveUnlockLauncher and forwarded to Credential Manager.
             putExtra(EXTRA_CREDENTIAL_MANAGER_MODE, true)
             putExtra(EXTRA_CREDENTIAL_USERNAME, passwordRequest.id)
             putExtra(EXTRA_CREDENTIAL_PASSWORD, passwordRequest.password)
@@ -166,7 +170,9 @@ class CredentialProviderActivity : ComponentActivity() {
             viewModel.switchAccountIfNeeded(userId)
         }
         val unlockIntent = Intent(this, AutofillSaveUnlockActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            // No NEW_TASK: the child must stay in this Activity's task; otherwise the
+            // ActivityResult callback returns immediately and our BeginGetCredentialResponse
+            // never reaches Credential Manager.
             // 系统把原始 BeginGetCredentialRequest 等 extras 注入到 AuthenticationAction 的
             // PendingIntent 中；解锁小窗需要它来构建解锁后的 BeginGetCredentialResponse。
             putExtras(intent)

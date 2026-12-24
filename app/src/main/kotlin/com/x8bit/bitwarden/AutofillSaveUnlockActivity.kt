@@ -289,6 +289,7 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
                     assistStructure = assistStructure,
                 )
                 busyState.value = false
+                Timber.d("Autofill unlock result: hasResponse=${response != null}")
                 if (response != null) {
                     val resultIntent = Intent().putExtra(
                         AutofillManager.EXTRA_AUTHENTICATION_RESULT,
@@ -341,6 +342,7 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
                 )
                 .getOrNull()
             busyState.value = false
+            Timber.d("CredentialManager unlock result: entries=${entries?.size}, beginRequestPresent=true")
             if (entries != null) {
                 val resultIntent = Intent()
                 PendingIntentHandler.setBeginGetCredentialResponse(

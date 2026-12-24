@@ -61,7 +61,8 @@ fun createAutofillSelectionIntent(
  */
 fun createAutofillUnlockOnlyIntent(context: Context): Intent =
     Intent(context, AutofillSaveUnlockActivity::class.java).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        // NOTE: no FLAG_ACTIVITY_NEW_TASK here. The unlock dialog must stay in the caller's task
+        // so that the authentication result (FillResponse) can be delivered back to Autofill.
         putExtra(EXTRA_UNLOCK_ONLY_MODE, true)
     }
 

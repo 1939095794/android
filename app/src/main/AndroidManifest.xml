@@ -168,7 +168,7 @@
             android:name=".AutofillSaveUnlockActivity"
             android:exported="false"
             android:excludeFromRecents="true"
-            android:launchMode="singleTask"
+            android:launchMode="singleTop"
             android:taskAffinity="com.x8bit.bitwarden.autofill.save"
             android:theme="@style/AutofillSaveUnlockTheme" />
 
