@@ -18,7 +18,6 @@ import com.x8bit.bitwarden.data.autofill.model.AutofillRequest
 import com.x8bit.bitwarden.data.autofill.model.AutofillView
 import com.x8bit.bitwarden.data.autofill.parser.AutofillParser
 import com.x8bit.bitwarden.data.auth.repository.AuthRepository
-import com.x8bit.bitwarden.data.autofill.util.createAutofillSavedItemIntentSender
 import com.x8bit.bitwarden.data.autofill.util.createAutofillUnlockIntentSender
 import com.x8bit.bitwarden.data.autofill.util.login
 import com.x8bit.bitwarden.data.autofill.util.toAutofillSaveItem
@@ -142,14 +141,10 @@ class AutofillProcessorImpl(
                 )
             }
             else -> {
-                // No account is signed in yet, so there is nothing to unlock. Fall back to
-                // the original flow that opens the app for login.
-                saveCallback.onSuccess(
-                    createAutofillSavedItemIntentSender(
-                        autofillAppInfo = autofillAppInfo,
-                        autofillSaveItem = autofillSaveItem,
-                    ),
-                )
+                // No account is signed in yet, so there is nothing to unlock. Never launch
+                // MainActivity from the save flow; just notify the user to sign in and retry.
+                autofillSaveManager.showSignInRequiredNotification(autofillAppInfo.context)
+                saveCallback.onSuccess()
             }
         }
     }

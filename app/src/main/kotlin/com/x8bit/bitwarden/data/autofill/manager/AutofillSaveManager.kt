@@ -209,6 +209,30 @@ class AutofillSaveManager @Inject constructor(
         )
     }
 
+    /**
+     * Notify the user that they must sign in to Bitwarden before a saved entry can be stored.
+     * Used when there is no active account so the save flow never has to launch the app.
+     */
+    @SuppressLint("MissingPermission")
+    fun showSignInRequiredNotification(context: Context) {
+        val notificationManager = NotificationManagerCompat.from(context)
+        val channelId = SIGN_IN_REQUIRED_CHANNEL_ID
+        notificationManager.createNotificationChannel(
+            NotificationChannelCompat
+                .Builder(channelId, NotificationManagerCompat.IMPORTANCE_DEFAULT)
+                .setName("自动填充保存")
+                .build(),
+        )
+        if (!notificationManager.areNotificationsEnabled()) return
+        val notification = NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("Bitwarden 自动填充")
+            .setContentText("请先打开 Bitwarden 登录后重试保存此账号")
+            .setAutoCancel(true)
+            .build()
+        notificationManager.notify(SIGN_IN_REQUIRED_NOTIFICATION_ID, notification)
+    }
+
     @SuppressLint("MissingPermission")
     private fun showSaveErrorNotification(context: Context) {
         val notificationManager = NotificationManagerCompat.from(context)
@@ -231,3 +255,5 @@ class AutofillSaveManager @Inject constructor(
 }
 
 private const val AUTOFILL_SAVE_ERROR_NOTIFICATION_ID: Int = 2_6072_023
+private const val SIGN_IN_REQUIRED_CHANNEL_ID: String = "autofill_save_sign_in_required_channel"
+private const val SIGN_IN_REQUIRED_NOTIFICATION_ID: Int = 2_6072_024
