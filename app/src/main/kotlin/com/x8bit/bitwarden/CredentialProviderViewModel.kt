@@ -49,6 +49,15 @@ class CredentialProviderViewModel @Inject constructor(
     /** 同步处理跳板 Intent，确保 MainActivity 启动前 pending request 已写入。 */
     fun processIntentSync(intent: Intent) = handleIntent(intent)
 
+    /**
+     * 若系统保存提示里选择的账号不是当前活跃账号，则切换到对应账号（用于密码保存独立弹窗）。
+     */
+    fun switchAccountIfNeeded(userId: String) {
+        if (authRepository.activeUserId != null && authRepository.activeUserId != userId) {
+            authRepository.switchAccount(userId)
+        }
+    }
+
     private fun handleIntent(intent: Intent) {
         intent.getCreateCredentialRequestOrNull()?.let { handleCreateCredential(it) }
             ?: intent.getFido2AssertionRequestOrNull()?.let { handleFido2Assertion(it) }

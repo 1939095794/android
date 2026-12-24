@@ -7,8 +7,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import com.bitwarden.annotation.OmitFromCoverage
+import com.bitwarden.ui.platform.base.util.toAndroidAppUriString
 import com.bitwarden.ui.platform.util.validate
 import com.x8bit.bitwarden.data.credentials.BitwardenCredentialProviderService
+import com.x8bit.bitwarden.data.credentials.util.getCreateCredentialRequestOrNull
 import dagger.hilt.android.AndroidEntryPoint
 
 /**
@@ -51,14 +53,28 @@ class CredentialProviderActivity : ComponentActivity() {
         finish()
     }
 
+    /**
+     * Launcher for the standalone unlock dialog used by CredentialManager password save.
+     */
+    private val saveUnlockLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        // Forward result (CreatePasswordResponse / cancellation) back to Credential Manager.
+        setResult(result.resultCode, result.data)
+        finish()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         intent = intent.validate()
         super.onCreate(savedInstanceState)
 
         if (savedInstanceState == null) {
-            // Process credential intent (sets pending request on CredentialProviderRequestManager)
-            viewModel.processIntentSync(intent)
-            launchMainActivityForResult()
+            // 密码保存（CredentialManager CreatePassword）走独立解锁小窗，绝不启动 MainActivity。
+            if (!handlePasswordSaveIfNeeded(intent)) {
+                // Process credential intent (sets pending request on CredentialProviderRequestManager)
+                viewModel.processIntentSync(intent)
+                launchMainActivityForResult()
+            }
         }
         // On restoration (process death), result comes via mainActivityLauncher callback
     }
@@ -76,14 +92,41 @@ class CredentialProviderActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         val newIntent = intent.validate()
         super.onNewIntent(newIntent)
-        viewModel.processIntentSync(newIntent)
-        launchMainActivityForResult()
+        if (!handlePasswordSaveIfNeeded(newIntent)) {
+            viewModel.processIntentSync(newIntent)
+            launchMainActivityForResult()
+        }
     }
 
     override fun onNewIntent(intent: Intent, caller: ComponentCaller) {
         val newIntent = intent.validate()
         super.onNewIntent(newIntent, caller)
-        viewModel.processIntentSync(newIntent)
-        launchMainActivityForResult()
+        if (!handlePasswordSaveIfNeeded(newIntent)) {
+            viewModel.processIntentSync(newIntent)
+            launchMainActivityForResult()
+        }
+    }
+
+    /**
+     * Handles CredentialManager password creation (saving a password to the vault) with the
+     * standalone unlock dialog floating over the caller app. Returns true when the intent was a
+     * password-creation request and was consumed here (do NOT launch MainActivity).
+     */
+    private fun handlePasswordSaveIfNeeded(intent: Intent): Boolean {
+        val createRequest = intent.getCreateCredentialRequestOrNull() ?: return false
+        val passwordRequest = createRequest.createPasswordCredentialRequest ?: return false
+        // Switch to the account selected in the system save prompt, if needed.
+        viewModel.switchAccountIfNeeded(createRequest.userId)
+        val uri = createRequest.providerRequest.callingRequest.origin?.toString()
+            ?.takeIf { it.isNotBlank() }
+            ?: createRequest.callingAppInfo.packageName.toAndroidAppUriString()
+        val saveIntent = Intent(this, AutofillSaveUnlockActivity::class.java).apply {
+            putExtra(EXTRA_CREDENTIAL_MANAGER_MODE, true)
+            putExtra(EXTRA_CREDENTIAL_USERNAME, passwordRequest.id)
+            putExtra(EXTRA_CREDENTIAL_PASSWORD, passwordRequest.password)
+            putExtra(EXTRA_CREDENTIAL_URI, uri)
+        }
+        saveUnlockLauncher.launch(saveIntent)
+        return true
     }
 }

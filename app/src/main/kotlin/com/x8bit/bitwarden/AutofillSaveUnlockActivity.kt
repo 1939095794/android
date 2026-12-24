@@ -1,6 +1,10 @@
 package com.x8bit.bitwarden
 
+import android.app.Activity
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import androidx.activity.addCallback
 import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.background
@@ -31,6 +35,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CreatePasswordResponse
+import androidx.credentials.exceptions.CreateCredentialCancellationException
+import androidx.credentials.exceptions.CreateCredentialUnknownException
+import androidx.credentials.provider.PendingIntentHandler
 import androidx.lifecycle.lifecycleScope
 import com.bitwarden.annotation.OmitFromCoverage
 import com.bitwarden.core.data.repository.model.DataState
@@ -81,14 +89,40 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
     private val errorState = mutableStateOf<String?>(null)
     private val busyState = mutableStateOf(false)
 
+    /** 由 CredentialProviderActivity 以 startActivityForResult 启动的 CredentialManager 保存模式。 */
+    private var credentialManagerMode: Boolean = false
+
+    /** 是否已经把结果通过 setResult 回传（防止重复）。 */
+    private var resultDelivered: Boolean = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val item = intent.getAutofillSaveItemOrNull()
+        credentialManagerMode = intent.getBooleanExtra(EXTRA_CREDENTIAL_MANAGER_MODE, false)
+        // 返回键/手势取消：CredentialManager 模式也要回传取消结果（而非仅 finish）
+        onBackPressedDispatcher.addCallback(this) { deliverCancelAndFinish() }
+        val item: com.x8bit.bitwarden.data.autofill.model.AutofillSaveItem? =
+            if (credentialManagerMode) {
+                intent.getStringExtra(EXTRA_CREDENTIAL_PASSWORD)?.let { password ->
+                    com.x8bit.bitwarden.data.autofill.model.AutofillSaveItem.Login(
+                        username = intent.getStringExtra(EXTRA_CREDENTIAL_USERNAME),
+                        password = password,
+                        uri = intent.getStringExtra(EXTRA_CREDENTIAL_URI),
+                    )
+                }
+            } else {
+                intent.getAutofillSaveItemOrNull()
+            }
         if (item == null) {
-            finish()
+            deliverCancelAndFinish()
             return
         }
         saveItem = item
+        // 已解锁时无需再弹窗：直接后台保存并回传结果
+        val unlockedUserId = authRepository.userStateFlow.value?.activeUserId
+        if (credentialManagerMode && unlockedUserId != null && vaultLockManager.isVaultUnlocked(unlockedUserId)) {
+            saveAfterUnlock()
+            return
+        }
         val account = authRepository.userStateFlow.value?.activeAccount
         canUseBiometrics = account?.isBiometricsEnabled == true &&
             authRepository.getOrCreateCipher(account.userId) != null
@@ -101,7 +135,7 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
                     passwordState = passwordState,
                     onUnlockWithMasterPassword = ::unlockWithMasterPassword,
                     onUnlockWithBiometrics = ::unlockWithBiometrics,
-                    onCancel = { finish() },
+                    onCancel = { deliverCancelAndFinish() },
                 )
             }
         }
@@ -173,19 +207,62 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
             autofillSaveManager.saveInBackground(
                 context = applicationContext,
                 autofillSaveItem = item,
-            ) {
+            ) { succeeded ->
                 runOnUiThread {
                     keepAlive.cancel()
                     if (activeUserId != null && vaultLockManager.isVaultUnlocked(activeUserId)) {
                         vaultLockManager.lockVaultForCurrentUser(isUserInitiated = false)
                     }
                     busyState.value = false
+                    deliverSaveResult(succeeded)
                     finish()
                 }
             }
         }
     }
+    /** 用户取消/返回：CredentialManager 模式要回传取消异常。 */
+    private fun deliverCancelAndFinish() {
+        if (credentialManagerMode && !resultDelivered) {
+            resultDelivered = true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val resultIntent = Intent()
+                PendingIntentHandler.setCreateCredentialException(
+                    intent = resultIntent,
+                    exception = CreateCredentialCancellationException(),
+                )
+                setResult(Activity.RESULT_OK, resultIntent)
+            }
+        }
+        finish()
+    }
+
+    /** 保存完成：CredentialManager 模式要回传 CreatePasswordResponse 或错误异常。 */
+    private fun deliverSaveResult(succeeded: Boolean) {
+        if (!credentialManagerMode || resultDelivered) return
+        resultDelivered = true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val resultIntent = Intent()
+            if (succeeded) {
+                PendingIntentHandler.setCreateCredentialResponse(
+                    intent = resultIntent,
+                    response = CreatePasswordResponse(),
+                )
+            } else {
+                PendingIntentHandler.setCreateCredentialException(
+                    intent = resultIntent,
+                    exception = CreateCredentialUnknownException(),
+                )
+            }
+            setResult(Activity.RESULT_OK, resultIntent)
+        }
+    }
 }
+
+/** 供 CredentialProviderActivity 传入的 extras。 */
+const val EXTRA_CREDENTIAL_MANAGER_MODE: String = "credential_manager_mode"
+const val EXTRA_CREDENTIAL_USERNAME: String = "credential_manager_username"
+const val EXTRA_CREDENTIAL_PASSWORD: String = "credential_manager_password"
+const val EXTRA_CREDENTIAL_URI: String = "credential_manager_uri"
 
 private const val WAIT_FOR_DECRYPT_TIMEOUT_MS: Long = 5_000L
 

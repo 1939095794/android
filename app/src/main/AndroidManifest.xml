@@ -136,6 +136,8 @@
             android:name=".CredentialProviderActivity"
             android:exported="false"
             android:launchMode="singleTop"
+            android:excludeFromRecents="true"
+            android:taskAffinity="com.x8bit.bitwarden.credentialprompt"
             android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <intent-filter>
                 <action android:name="com.x8bit.bitwarden.credentials.ACTION_CREATE_PASSKEY" />
@@ -167,6 +169,7 @@
             android:exported="false"
             android:excludeFromRecents="true"
             android:launchMode="singleTop"
+            android:taskAffinity="com.x8bit.bitwarden.autofill.save"
             android:theme="@style/AutofillSaveUnlockTheme" />
 
         <activity
