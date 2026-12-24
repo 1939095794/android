@@ -750,12 +750,8 @@ class AutofillProcessorTest {
             every { value } returns null
         }
         every { authRepository.userStateFlow } returns emptyUserStateFlow
-        every {
-            createAutofillSavedItemIntentSender(
-                autofillAppInfo = appInfo,
-                autofillSaveItem = autofillSaveItem,
-            )
-        } returns intentSender
+        every { autofillSaveManager.showSignInRequiredNotification(any()) } returns Unit
+        every { saveCallback.onSuccess() } returns Unit
 
         // Test
         autofillProcessor.processSaveRequest(
@@ -765,9 +761,13 @@ class AutofillProcessorTest {
         )
         testDispatcher.scheduler.runCurrent()
 
-        // Verify: without an account there is nothing to unlock, so the app is opened.
+        // Verify: without an account there is nothing to unlock, so notify the user and never
+        // open the app.
         verify(exactly = 1) {
-            saveCallback.onSuccess(intentSender)
+            autofillSaveManager.showSignInRequiredNotification(any())
+        }
+        verify(exactly = 1) {
+            saveCallback.onSuccess()
         }
         verify(exactly = 0) {
             createAutofillUnlockIntentSender(any(), any())

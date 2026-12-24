@@ -20,6 +20,8 @@ import com.x8bit.bitwarden.data.autofill.manager.AutofillPromptManagerImpl
 import com.x8bit.bitwarden.data.autofill.manager.AutofillSaveManager
 import com.x8bit.bitwarden.data.autofill.manager.AutofillTotpManager
 import com.x8bit.bitwarden.data.autofill.manager.AutofillTotpManagerImpl
+import com.x8bit.bitwarden.data.autofill.manager.AutofillUnlockCompletionManager
+import com.x8bit.bitwarden.data.autofill.manager.AutofillUnlockCompletionManagerImpl
 import com.x8bit.bitwarden.data.autofill.manager.browser.BrowserAutofillDialogManager
 import com.x8bit.bitwarden.data.autofill.manager.browser.BrowserAutofillDialogManagerImpl
 import com.x8bit.bitwarden.data.autofill.manager.browser.BrowserThirdPartyAutofillEnabledManager
@@ -119,6 +121,25 @@ object AutofillModule {
             dispatcherManager = dispatcherManager,
             organizationEventManager = organizationEventManager,
             totpManager = totpManager,
+        )
+
+    @Singleton
+    @Provides
+    fun provideAutofillUnlockCompletionManager(
+        autofillParser: AutofillParser,
+        filledDataBuilder: FilledDataBuilder,
+        fillResponseBuilder: FillResponseBuilder,
+        saveInfoBuilder: SaveInfoBuilder,
+        vaultRepository: VaultRepository,
+        cipherMatchingManager: CipherMatchingManager,
+    ): AutofillUnlockCompletionManager =
+        AutofillUnlockCompletionManagerImpl(
+            autofillParser = autofillParser,
+            filledDataBuilder = filledDataBuilder,
+            fillResponseBuilder = fillResponseBuilder,
+            saveInfoBuilder = saveInfoBuilder,
+            vaultRepository = vaultRepository,
+            cipherMatchingManager = cipherMatchingManager,
         )
 
     @Singleton

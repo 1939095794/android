@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.view.autofill.AutofillManager
 import androidx.activity.addCallback
 import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
@@ -22,7 +23,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,21 +47,16 @@ import com.bitwarden.ui.platform.manager.biometrics.BiometricsManager
 import com.bitwarden.ui.platform.resource.BitwardenString
 import com.bitwarden.ui.platform.theme.BitwardenTheme
 import com.x8bit.bitwarden.data.auth.repository.AuthRepository
-import com.x8bit.bitwarden.data.autofill.manager.AutofillCompletionManager
+import com.x8bit.bitwarden.data.autofill.manager.AutofillUnlockCompletionManager
 import com.x8bit.bitwarden.data.autofill.manager.AutofillSaveManager
-import com.x8bit.bitwarden.data.autofill.model.AutofillCipher
-import com.x8bit.bitwarden.data.autofill.model.AutofillPartition
-import com.x8bit.bitwarden.data.autofill.model.AutofillRequest
-import com.x8bit.bitwarden.data.autofill.parser.AutofillParser
-import com.x8bit.bitwarden.data.autofill.provider.AutofillCipherProvider
 import com.x8bit.bitwarden.data.autofill.util.getAutofillAssistStructureOrNull
 import com.x8bit.bitwarden.data.autofill.util.toAutofillAppInfo
-import com.x8bit.bitwarden.data.vault.manager.model.GetCipherResult
 import com.x8bit.bitwarden.data.autofill.util.getAutofillSaveItemOrNull
 import com.x8bit.bitwarden.data.vault.manager.VaultLockManager
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
 import dagger.hilt.android.AndroidEntryPoint
+import timber.log.Timber
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -92,13 +87,7 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
     lateinit var vaultLockManager: VaultLockManager
 
     @Inject
-    lateinit var autofillParser: AutofillParser
-
-    @Inject
-    lateinit var autofillCipherProvider: AutofillCipherProvider
-
-    @Inject
-    lateinit var autofillCompletionManager: AutofillCompletionManager
+    lateinit var autofillUnlockCompletionManager: AutofillUnlockCompletionManager
 
     private var saveItem: com.x8bit.bitwarden.data.autofill.model.AutofillSaveItem? = null
     private var canUseBiometrics: Boolean = false
@@ -106,9 +95,6 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
     private val passwordState = mutableStateOf("")
     private val errorState = mutableStateOf<String?>(null)
     private val busyState = mutableStateOf(false)
-
-    /** 解锁后匹配到的多个候选项（解锁模式）。 */
-    private val candidatesState = mutableStateOf<List<AutofillCipher>>(emptyList())
 
     /** 是否显示主密码输入表单；有指纹时初始为 false（自动弹指纹），无指纹直接显示主密码。 */
     private val usePasswordInputState = mutableStateOf(false)
@@ -179,8 +165,6 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
                     onUnlockWithBiometrics = ::unlockWithBiometrics,
                     onCancel = { deliverCancelAndFinish() },
                     unlockOnly = unlockOnlyMode,
-                    candidates = candidatesState.value,
-                    onCandidateSelected = ::completeWithCipher,
                     usePasswordInput = usePasswordInputState.value,
                     onUseMasterPassword = { usePasswordInputState.value = true },
                 )
@@ -196,7 +180,7 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
     /** 有指纹时自动弹一次系统指纹验证；取消/失败后回退主密码输入。 */
     private fun promptBiometricsIfNeeded() {
         if (!canUseBiometrics || autoBiometricTriggered || usePasswordInputState.value ||
-            candidatesState.value.isNotEmpty() || busyState.value || isFinishing
+            busyState.value || isFinishing
         ) return
         autoBiometricTriggered = true
         unlockWithBiometrics()
@@ -274,7 +258,9 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
 
     /**
      * 仅解锁模式下解锁成功后继续完成 Autofill：
-     * - 有 AssistStructure（经典 Autofill 数据集点击）：匹配凭据并回填；多个候选时在卡片内选择。
+     * - 有 AssistStructure（经典 Autofill 数据集点击）：按原始结构重建一份「已解锁」的
+     *   FillResponse 并通过 EXTRA_AUTHENTICATION_RESULT 回传，系统会用它替换旧响应并立即刷新
+     *   当前字段的自动填充建议，无需用户刷新网页；候选账号直接由系统下拉列出。
      * - 无 AssistStructure（CredentialManager UNLOCK_ACCOUNT）：仅返回解锁成功，系统重查凭据。
      */
     private fun completeAutofillAfterUnlock() {
@@ -287,60 +273,33 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
             }
             busyState.value = true
             val keepAlive = launch { vaultRepository.vaultDataStateFlow.collect { } }
-            withTimeoutOrNull(WAIT_FOR_DECRYPT_TIMEOUT_MS) {
-                vaultRepository.decryptCipherListResultStateFlow.first { it is DataState.Loaded }
-            }
-            val autofillRequest = autofillParser.parse(
-                autofillAppInfo = this@AutofillSaveUnlockActivity.toAutofillAppInfo(),
-                assistStructure = assistStructure,
-            )
-            if (autofillRequest !is AutofillRequest.Fillable) {
-                keepAlive.cancel()
-                busyState.value = false
-                setResult(Activity.RESULT_CANCELED)
-                finish()
-                return@launch
-            }
-            val candidates: List<AutofillCipher> = when (autofillRequest.partition) {
-                is AutofillPartition.Login -> autofillRequest.uri
-                    ?.let { autofillCipherProvider.getLoginAutofillCiphers(uri = it) }
-                    .orEmpty()
-                is AutofillPartition.Card -> autofillCipherProvider.getCardAutofillCiphers()
-                is AutofillPartition.Identity -> autofillCipherProvider.getIdentityAutofillCiphers()
-            }
-            keepAlive.cancel()
-            busyState.value = false
-            when {
-                candidates.isEmpty() -> {
-                    setResult(Activity.RESULT_CANCELED)
-                    finish()
+            try {
+                withTimeoutOrNull(WAIT_FOR_DECRYPT_TIMEOUT_MS) {
+                    vaultRepository.decryptCipherListResultStateFlow.first { it is DataState.Loaded }
                 }
-                candidates.size == 1 -> completeWithCipher(candidates.first())
-                else -> candidatesState.value = candidates
-            }
-        }
-    }
-
-    /** 用一个匹配到的凭据完成自动填充（构建 Dataset 并回传给系统）。 */
-    private fun completeWithCipher(cipher: AutofillCipher) {
-        val cipherId = cipher.cipherId ?: run {
-            setResult(Activity.RESULT_CANCELED)
-            finish()
-            return
-        }
-        busyState.value = true
-        lifecycleScope.launch {
-            val cipherView = (vaultRepository.getCipher(cipherId = cipherId.toString()) as? GetCipherResult.Success)?.cipherView
-            if (cipherView == null) {
+                val response = autofillUnlockCompletionManager.buildUnlockedFillResponse(
+                    autofillAppInfo = this@AutofillSaveUnlockActivity.toAutofillAppInfo(),
+                    assistStructure = assistStructure,
+                )
+                busyState.value = false
+                if (response != null) {
+                    val resultIntent = Intent().putExtra(
+                        AutofillManager.EXTRA_AUTHENTICATION_RESULT,
+                        response,
+                    )
+                    setResult(Activity.RESULT_OK, resultIntent)
+                } else {
+                    setResult(Activity.RESULT_CANCELED)
+                }
+                finish()
+            } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                Timber.e(e, "Failed to build unlocked autofill response")
                 busyState.value = false
                 setResult(Activity.RESULT_CANCELED)
                 finish()
-                return@launch
+            } finally {
+                keepAlive.cancel()
             }
-            autofillCompletionManager.completeAutofill(
-                activity = this@AutofillSaveUnlockActivity,
-                cipherView = cipherView,
-            )
         }
     }
 
@@ -430,8 +389,6 @@ private fun UnlockSaveDialog(
     onUnlockWithBiometrics: () -> Unit,
     onCancel: () -> Unit,
     unlockOnly: Boolean = false,
-    candidates: List<AutofillCipher> = emptyList(),
-    onCandidateSelected: (AutofillCipher) -> Unit = {},
     usePasswordInput: Boolean = true,
     onUseMasterPassword: () -> Unit = {},
 ) {
@@ -449,27 +406,22 @@ private fun UnlockSaveDialog(
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (candidates.isNotEmpty()) {
+                Text(
+                    text = if (unlockOnly) "解锁 Bitwarden" else "保存到 Bitwarden",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                if (!usePasswordInput) {
+                    // 指纹优先：立即自动弹系统指纹，界面保持极简。
                     Text(
-                        text = "选择要填充的账号",
-                        style = MaterialTheme.typography.titleMedium,
+                        text = "请使用指纹解锁",
+                        style = MaterialTheme.typography.bodyMedium,
                     )
-                    candidates.forEach { candidate ->
-                        OutlinedButton(
-                            onClick = { onCandidateSelected(candidate) },
-                            enabled = !busyState.value,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(text = candidate.name)
-                                if (candidate.subtitle.isNotBlank()) {
-                                    Text(
-                                        text = candidate.subtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
-                                }
-                            }
-                        }
+                    TextButton(
+                        onClick = onUseMasterPassword,
+                        enabled = !busyState.value,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("使用主密码")
                     }
                     TextButton(
                         onClick = onCancel,
@@ -478,83 +430,58 @@ private fun UnlockSaveDialog(
                         Text("取消")
                     }
                 } else {
-                    Text(
-                        text = if (unlockOnly) "解锁 Bitwarden" else "保存到 Bitwarden",
-                        style = MaterialTheme.typography.titleMedium,
+                    OutlinedTextField(
+                        value = passwordState.value,
+                        onValueChange = {
+                            passwordState.value = it
+                            errorState.value = null
+                        },
+                        label = { Text("主密码") },
+                        singleLine = true,
+                        enabled = !busyState.value,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { onUnlockWithMasterPassword() }),
+                        modifier = Modifier.fillMaxWidth(),
                     )
-                    if (!usePasswordInput) {
-                        // 指纹优先：立即自动弹系统指纹，界面保持极简。
+                    errorState.value?.let { message ->
                         Text(
-                            text = "请使用指纹解锁",
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = message,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
                         )
-                        TextButton(
-                            onClick = onUseMasterPassword,
-                            enabled = !busyState.value,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text("使用主密码")
-                        }
-                        TextButton(
-                            onClick = onCancel,
-                            modifier = Modifier.align(Alignment.End),
-                        ) {
-                            Text("取消")
-                        }
-                    } else {
-                        OutlinedTextField(
-                            value = passwordState.value,
-                            onValueChange = {
-                                passwordState.value = it
-                                errorState.value = null
+                    }
+                    Button(
+                        onClick = onUnlockWithMasterPassword,
+                        enabled = !busyState.value && passwordState.value.isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            when {
+                                busyState.value && unlockOnly -> "正在解锁…"
+                                busyState.value -> "正在解锁并保存…"
+                                unlockOnly -> "解锁"
+                                else -> "解锁并保存"
                             },
-                            label = { Text("主密码") },
-                            singleLine = true,
-                            enabled = !busyState.value,
-                            visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Password,
-                                imeAction = ImeAction.Done,
-                            ),
-                            keyboardActions = KeyboardActions(onDone = { onUnlockWithMasterPassword() }),
-                            modifier = Modifier.fillMaxWidth(),
                         )
-                        errorState.value?.let { message ->
-                            Text(
-                                text = message,
-                                color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                        Button(
-                            onClick = onUnlockWithMasterPassword,
-                            enabled = !busyState.value && passwordState.value.isNotEmpty(),
+                    }
+                    if (canUseBiometrics) {
+                        TextButton(
+                            onClick = onUnlockWithBiometrics,
+                            enabled = !busyState.value,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text(
-                                when {
-                                    busyState.value && unlockOnly -> "正在解锁…"
-                                    busyState.value -> "正在解锁并保存…"
-                                    unlockOnly -> "解锁"
-                                    else -> "解锁并保存"
-                                },
-                            )
+                            Text("使用指纹解锁")
                         }
-                        if (canUseBiometrics) {
-                            TextButton(
-                                onClick = onUnlockWithBiometrics,
-                                enabled = !busyState.value,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text("使用指纹解锁")
-                            }
-                        }
-                        TextButton(
-                            onClick = onCancel,
-                            modifier = Modifier.align(Alignment.End),
-                        ) {
-                            Text("取消")
-                        }
+                    }
+                    TextButton(
+                        onClick = onCancel,
+                        modifier = Modifier.align(Alignment.End),
+                    ) {
+                        Text("取消")
                     }
                 }
             }

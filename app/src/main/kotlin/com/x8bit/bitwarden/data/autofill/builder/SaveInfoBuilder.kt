@@ -22,4 +22,14 @@ interface SaveInfoBuilder {
         packageName: String?,
         isUpdate: Boolean = false,
     ): SaveInfo?
+
+    /**
+     * Build save info for a response reconstructed after unlock. The original [FillRequest]
+     * (and therefore its compatibility-mode flag) is no longer available in that flow, so the
+     * response is treated as a non-compatibility-mode request.
+     */
+    fun buildAfterUnlock(
+        autofillPartition: AutofillPartition,
+        isUpdate: Boolean = false,
+    ): SaveInfo?
 }

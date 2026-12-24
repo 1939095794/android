@@ -7,24 +7,20 @@ import android.service.autofill.SaveCallback
 import android.service.autofill.SaveRequest
 import com.bitwarden.core.data.manager.dispatcher.DispatcherManager
 import com.bitwarden.policies.PolicyType
-import com.bitwarden.vault.CipherListViewType
 import com.x8bit.bitwarden.data.autofill.builder.FillResponseBuilder
 import com.x8bit.bitwarden.data.autofill.builder.FilledDataBuilder
 import com.x8bit.bitwarden.data.autofill.builder.SaveInfoBuilder
 import com.x8bit.bitwarden.data.autofill.manager.AutofillSaveManager
 import com.x8bit.bitwarden.data.autofill.model.AutofillAppInfo
-import com.x8bit.bitwarden.data.autofill.model.AutofillPartition
 import com.x8bit.bitwarden.data.autofill.model.AutofillRequest
-import com.x8bit.bitwarden.data.autofill.model.AutofillView
 import com.x8bit.bitwarden.data.autofill.parser.AutofillParser
 import com.x8bit.bitwarden.data.auth.repository.AuthRepository
 import com.x8bit.bitwarden.data.autofill.util.createAutofillUnlockIntentSender
-import com.x8bit.bitwarden.data.autofill.util.login
+import com.x8bit.bitwarden.data.autofill.util.isMatchingVaultItem
 import com.x8bit.bitwarden.data.autofill.util.toAutofillSaveItem
 import com.x8bit.bitwarden.data.platform.manager.PolicyManager
 import com.x8bit.bitwarden.data.platform.manager.ciphermatching.CipherMatchingManager
 import com.x8bit.bitwarden.data.platform.repository.SettingsRepository
-import com.x8bit.bitwarden.data.platform.util.isActive
 import com.x8bit.bitwarden.data.vault.manager.VaultLockManager
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import kotlinx.coroutines.CoroutineScope
@@ -169,7 +165,11 @@ class AutofillProcessorImpl(
                     autofillPartition = autofillRequest.partition,
                     fillRequest = fillRequest,
                     packageName = autofillRequest.packageName,
-                    isUpdate = isMatchingVaultItem(autofillRequest),
+                    isUpdate = isMatchingVaultItem(
+                        request = autofillRequest,
+                        vaultRepository = vaultRepository,
+                        cipherMatchingManager = cipherMatchingManager,
+                    ),
                 )
                 val response = fillResponseBuilder.build(
                     autofillAppInfo = autofillAppInfo,
@@ -191,35 +191,4 @@ class AutofillProcessorImpl(
         }
     }
 
-    /**
-     * Returns true when the fill request matches an existing active login cipher, meaning the
-     * upcoming save will update that item instead of creating a new one.
-     */
-    private suspend fun isMatchingVaultItem(request: AutofillRequest.Fillable): Boolean {
-        val partition = request.partition as? AutofillPartition.Login ?: return false
-        val uri = request.uri ?: return false
-        val matchUri = if (uri.startsWith("http://") || uri.startsWith("https://") || uri.startsWith("androidapp://")) {
-            uri
-        } else {
-            "https://$uri"
-        }
-        val username = partition.views
-            .filterIsInstance<AutofillView.Login.Username>()
-            .firstOrNull()
-            ?.data
-            ?.textValue
-
-        val loginCiphers = vaultRepository
-            .vaultDataStateFlow
-            .value
-            .data
-            ?.decryptCipherListResult
-            ?.successes
-            ?.filter { it.type is CipherListViewType.Login && it.isActive }
-            ?: return false
-
-        return cipherMatchingManager
-            .filterCiphersForMatches(cipherListViews = loginCiphers, matchUri = matchUri)
-            .any { username == null || it.login?.username == username }
-    }
 }

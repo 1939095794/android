@@ -189,6 +189,48 @@ class SaveInfoBuilderTest {
             anyConstructed<SaveInfo.Builder>().setFlags(SaveInfo.FLAG_SAVE_ON_ALL_VIEWS_INVISIBLE)
         }
     }
+
+    @Test
+    fun `buildAfterUnlock should return null if autofill disabled`() {
+        // Setup
+        every { settingsRepository.isAutofillSavePromptDisabled } returns true
+        // Test
+        val actual = saveInfoBuilder.buildAfterUnlock(autofillPartition = autofillPartitionLogin)
+        // Verify
+        assertNull(actual)
+    }
+
+    @Test
+    fun `buildAfterUnlock should return SaveInfo for login with non compat flags`() {
+        // Setup
+        every { settingsRepository.isAutofillSavePromptDisabled } returns false
+        mockBuilder<SaveInfo.Builder> { it.setOptionalIds(arrayOf(autofillIdOptional)) }
+        // Test
+        val actual = saveInfoBuilder.buildAfterUnlock(autofillPartition = autofillPartitionLogin)
+        // Verify
+        assertEquals(saveInfo, actual)
+        verify(exactly = 1) {
+            anyConstructed<SaveInfo.Builder>().setOptionalIds(arrayOf(autofillIdOptional))
+        }
+    }
+
+    @Test
+    fun `buildAfterUnlock should set update description when isUpdate is true`() {
+        // Setup
+        every { settingsRepository.isAutofillSavePromptDisabled } returns false
+        mockBuilder<SaveInfo.Builder> { it.setOptionalIds(arrayOf(autofillIdOptional)) }
+        mockBuilder<SaveInfo.Builder> { it.setDescription("Update password in Bitwarden") }
+        // Test
+        val actual = saveInfoBuilder.buildAfterUnlock(
+            autofillPartition = autofillPartitionLogin,
+            isUpdate = true,
+        )
+        // Verify
+        assertEquals(saveInfo, actual)
+        verify(exactly = 1) {
+            anyConstructed<SaveInfo.Builder>().setDescription("Update password in Bitwarden")
+        }
+    }
 }
 
 private const val PACKAGE_NAME: String = "com.google"
