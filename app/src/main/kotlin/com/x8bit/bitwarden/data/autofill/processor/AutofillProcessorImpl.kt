@@ -120,20 +120,32 @@ class AutofillProcessorImpl(
         }
 
         val activeUserId = authRepository.userStateFlow.value?.activeUserId
-        if (activeUserId != null) {
-            // 无论锁定还是已解锁，保存/更新密码都先弹独立小窗：
-            // 锁定时是「解锁并保存」，已解锁时是「确认保存」卡片，避免静默更新密码库。
-            saveCallback.onSuccess(
-                createAutofillUnlockIntentSender(
-                    autofillAppInfo = autofillAppInfo,
+        when {
+            activeUserId != null && vaultLockManager.isVaultUnlocked(activeUserId) -> {
+                // The vault is already unlocked: save directly in the background so the user
+                // is not sent into the app to confirm the same credentials a second time.
+                autofillSaveManager.saveInBackground(
+                    context = autofillAppInfo.context,
                     autofillSaveItem = autofillSaveItem,
-                ),
-            )
-        } else {
-            // No account is signed in yet, so there is nothing to unlock. Never launch
-            // MainActivity from the save flow; just notify the user to sign in and retry.
-            autofillSaveManager.showSignInRequiredNotification(autofillAppInfo.context)
-            saveCallback.onSuccess()
+                )
+                saveCallback.onSuccess()
+            }
+            activeUserId != null -> {
+                // The vault is locked: show a standalone unlock dialog that saves the item
+                // directly afterwards, instead of opening the app's add/edit screen.
+                saveCallback.onSuccess(
+                    createAutofillUnlockIntentSender(
+                        autofillAppInfo = autofillAppInfo,
+                        autofillSaveItem = autofillSaveItem,
+                    ),
+                )
+            }
+            else -> {
+                // No account is signed in yet, so there is nothing to unlock. Never launch
+                // MainActivity from the save flow; just notify the user to sign in and retry.
+                autofillSaveManager.showSignInRequiredNotification(autofillAppInfo.context)
+                saveCallback.onSuccess()
+            }
         }
     }
 
