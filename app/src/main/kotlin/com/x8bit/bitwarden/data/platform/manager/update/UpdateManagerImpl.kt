@@ -670,13 +670,21 @@ internal class UpdateManagerImpl @Inject constructor(
 
     companion object {
         private const val RELEASE_TAG = "webdav-latest"
-        private const val RELEASE_DOWNLOAD_BASE_URL =
-            "http://127.0.0.1:18082/"
+        internal const val RELEASE_DOWNLOAD_BASE_URL =
+            "https://github.com/1939095794/android/releases/download/$RELEASE_TAG/"
         private const val VERSION_JSON_URL = RELEASE_DOWNLOAD_BASE_URL + "android-version.json"
 
         /** Candidate mirror prefixes, in the order mandated by WEBDAV_AUTOUPDATE_SPEC.md. */
-        private val CANDIDATE_PREFIXES: List<String> = listOf(
+        internal val CANDIDATE_PREFIXES: List<String> = listOf(
             "",
+            "https://gh-proxy.com/",
+            "https://gh-proxy.org/",
+            "https://xsadwsd.kdns.fr/",
+            "https://github.ednovas.xyz/",
+            "https://tvv.tw/",
+            "https://ghproxy.imciel.com/",
+            "https://fastgit.cc/",
+            "https://ghfast.top/",
         )
 
         private const val PROBE_RANGE_END = 262_143L
