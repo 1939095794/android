@@ -138,6 +138,25 @@ internal class UpdateManagerImpl @Inject constructor(
     ): UpdateInstallResult = withContext(dispatcherManager.io) {
         progressManager.markStarted()
         val result = try {
+            val tempFile = File(context.cacheDir, DOWNLOAD_TEMP_FILE_NAME)
+            val cachedApkFile = verifiedDownloadedApkOrNull(info = info, file = tempFile)
+            if (cachedApkFile != null) {
+                // The APK was already fully downloaded and verified, but the user never
+                // completed the system install (cancelled installer / process death / missing
+                // install permission). Reuse it instead of downloading it all over again.
+                Timber.i("Reusing verified update APK for ${info.versionName}")
+                pendingApkFile = cachedApkFile
+                val completed = DownloadProgress(
+                    bytesDownloaded = info.size,
+                    totalBytes = info.size,
+                    percent = 100,
+                )
+                onProgress(completed)
+                progressManager.updateProgress(completed)
+                val installResult = startInstall(cachedApkFile)
+                progressManager.markFinished(installResult)
+                return@withContext installResult
+            }
             val originalUrl = RELEASE_DOWNLOAD_BASE_URL + info.assetName
             // Probe all candidate routes concurrently, then try them in throughput order so the
             // segmented download prefers the fastest working mirror.
@@ -148,7 +167,6 @@ internal class UpdateManagerImpl @Inject constructor(
             if (allPrefixes.isEmpty()) {
                 UpdateInstallResult.Failure("没有可用的下载线路")
             } else {
-                val tempFile = File(context.cacheDir, DOWNLOAD_TEMP_FILE_NAME)
                 // Mirrors that proved too slow mid-transfer are skipped for the rest of this run.
                 val slowPrefixes = ConcurrentHashMap.newKeySet<String>()
                 var lastError: String? = null
@@ -265,11 +283,29 @@ internal class UpdateManagerImpl @Inject constructor(
     }
 
     override fun installPendingApk(): UpdateInstallResult {
-        val file = pendingApkFile
-        if (file == null || !file.exists()) {
-            return UpdateInstallResult.Failure("安装包不存在，请重新下载")
-        }
+        // Process death clears the in-memory reference, but the verified APK still lives in
+        // cacheDir — fall back to it so the user does not have to download it again.
+        val file = pendingApkFile?.takeIf { it.isFile }
+            ?: File(context.cacheDir, DOWNLOAD_TEMP_FILE_NAME)
+                .takeIf { it.isFile && it.length() > 0L }
+            ?: return UpdateInstallResult.Failure("安装包不存在，请重新下载")
         return startInstall(file)
+    }
+
+    /**
+     * Returns [file] when it already exists, has the expected size (when known) and matches the
+     * SHA256 published in version.json, i.e. a previously downloaded update that was never
+     * installed.
+     */
+    private fun verifiedDownloadedApkOrNull(info: AppUpdateInfo, file: File): File? {
+        if (!file.isFile) return null
+        if (info.size > 0 && file.length() != info.size) return null
+        return try {
+            if (sha256(file).equals(info.sha256, ignoreCase = true)) file else null
+        } catch (e: Exception) {
+            Timber.w(e, "Failed to verify cached update APK")
+            null
+        }
     }
 
     override fun canRequestPackageInstalls(): Boolean = try {
@@ -635,20 +671,12 @@ internal class UpdateManagerImpl @Inject constructor(
     companion object {
         private const val RELEASE_TAG = "webdav-latest"
         private const val RELEASE_DOWNLOAD_BASE_URL =
-            "https://github.com/1939095794/android/releases/download/$RELEASE_TAG/"
+            "http://127.0.0.1:18082/"
         private const val VERSION_JSON_URL = RELEASE_DOWNLOAD_BASE_URL + "android-version.json"
 
         /** Candidate mirror prefixes, in the order mandated by WEBDAV_AUTOUPDATE_SPEC.md. */
         private val CANDIDATE_PREFIXES: List<String> = listOf(
             "",
-            "https://gh-proxy.com/",
-            "https://gh-proxy.org/",
-            "https://xsadwsd.kdns.fr/",
-            "https://github.ednovas.xyz/",
-            "https://tvv.tw/",
-            "https://ghproxy.imciel.com/",
-            "https://fastgit.cc/",
-            "https://ghfast.top/",
         )
 
         private const val PROBE_RANGE_END = 262_143L

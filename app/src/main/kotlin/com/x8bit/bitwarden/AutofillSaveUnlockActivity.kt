@@ -47,7 +47,16 @@ import com.bitwarden.ui.platform.manager.biometrics.BiometricsManager
 import com.bitwarden.ui.platform.resource.BitwardenString
 import com.bitwarden.ui.platform.theme.BitwardenTheme
 import com.x8bit.bitwarden.data.auth.repository.AuthRepository
+import com.x8bit.bitwarden.data.autofill.manager.AutofillCompletionManager
 import com.x8bit.bitwarden.data.autofill.manager.AutofillSaveManager
+import com.x8bit.bitwarden.data.autofill.model.AutofillCipher
+import com.x8bit.bitwarden.data.autofill.model.AutofillPartition
+import com.x8bit.bitwarden.data.autofill.model.AutofillRequest
+import com.x8bit.bitwarden.data.autofill.parser.AutofillParser
+import com.x8bit.bitwarden.data.autofill.provider.AutofillCipherProvider
+import com.x8bit.bitwarden.data.autofill.util.getAutofillAssistStructureOrNull
+import com.x8bit.bitwarden.data.autofill.util.toAutofillAppInfo
+import com.x8bit.bitwarden.data.vault.manager.model.GetCipherResult
 import com.x8bit.bitwarden.data.autofill.util.getAutofillSaveItemOrNull
 import com.x8bit.bitwarden.data.vault.manager.VaultLockManager
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
@@ -82,12 +91,24 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
     @Inject
     lateinit var vaultLockManager: VaultLockManager
 
+    @Inject
+    lateinit var autofillParser: AutofillParser
+
+    @Inject
+    lateinit var autofillCipherProvider: AutofillCipherProvider
+
+    @Inject
+    lateinit var autofillCompletionManager: AutofillCompletionManager
+
     private var saveItem: com.x8bit.bitwarden.data.autofill.model.AutofillSaveItem? = null
     private var canUseBiometrics: Boolean = false
 
     private val passwordState = mutableStateOf("")
     private val errorState = mutableStateOf<String?>(null)
     private val busyState = mutableStateOf(false)
+
+    /** 解锁后匹配到的多个候选项（解锁模式）。 */
+    private val candidatesState = mutableStateOf<List<AutofillCipher>>(emptyList())
 
     /** 由 CredentialProviderActivity 以 startActivityForResult 启动的 CredentialManager 保存模式。 */
     private var credentialManagerMode: Boolean = false
@@ -107,10 +128,9 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
         val unlockedUserId = authRepository.userStateFlow.value?.activeUserId
         val alreadyUnlocked = unlockedUserId != null && vaultLockManager.isVaultUnlocked(unlockedUserId)
         if (unlockOnlyMode) {
-            // 自动填充「解锁」建议：只需解锁并返回，保持解锁状态、不保存任何东西。
+            // 自动填充「解锁」建议：已解锁时直接继续完成填充，不弹窗、不保存任何东西。
             if (alreadyUnlocked) {
-                setResult(Activity.RESULT_OK)
-                finish()
+                completeAutofillAfterUnlock()
                 return
             }
         } else {
@@ -151,6 +171,8 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
                     onUnlockWithBiometrics = ::unlockWithBiometrics,
                     onCancel = { deliverCancelAndFinish() },
                     unlockOnly = unlockOnlyMode,
+                    candidates = candidatesState.value,
+                    onCandidateSelected = ::completeWithCipher,
                 )
             }
         }
@@ -158,6 +180,8 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // 解锁模式依赖原始 Intent 中的 EXTRA_ASSIST_STRUCTURE 生成回填 Dataset，不能被覆盖。
+        if (unlockOnlyMode) return
         setIntent(intent)
         // 同一次保存被 Autofill 与 CredentialManager 两条路径同时触发时，只保留一个弹窗实例；
         // 若第二次来自 CredentialManager，则升级为 CM 模式，保存完成后回传 CreatePasswordResponse。
@@ -208,14 +232,85 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
     private fun handleUnlockResult(result: VaultUnlockResult) {
         if (result is VaultUnlockResult.Success) {
             if (unlockOnlyMode) {
-                setResult(Activity.RESULT_OK)
-                finish()
+                completeAutofillAfterUnlock()
             } else {
                 saveAfterUnlock()
             }
         } else {
             busyState.value = false
             errorState.value = "主密码不正确，请重试"
+        }
+    }
+
+    /**
+     * 仅解锁模式下解锁成功后继续完成 Autofill：
+     * - 有 AssistStructure（经典 Autofill 数据集点击）：匹配凭据并回填；多个候选时在卡片内选择。
+     * - 无 AssistStructure（CredentialManager UNLOCK_ACCOUNT）：仅返回解锁成功，系统重查凭据。
+     */
+    private fun completeAutofillAfterUnlock() {
+        lifecycleScope.launch {
+            val assistStructure = intent.getAutofillAssistStructureOrNull()
+            if (assistStructure == null) {
+                setResult(Activity.RESULT_OK)
+                finish()
+                return@launch
+            }
+            busyState.value = true
+            val keepAlive = launch { vaultRepository.vaultDataStateFlow.collect { } }
+            withTimeoutOrNull(WAIT_FOR_DECRYPT_TIMEOUT_MS) {
+                vaultRepository.decryptCipherListResultStateFlow.first { it is DataState.Loaded }
+            }
+            val autofillRequest = autofillParser.parse(
+                autofillAppInfo = this@AutofillSaveUnlockActivity.toAutofillAppInfo(),
+                assistStructure = assistStructure,
+            )
+            if (autofillRequest !is AutofillRequest.Fillable) {
+                keepAlive.cancel()
+                busyState.value = false
+                setResult(Activity.RESULT_CANCELED)
+                finish()
+                return@launch
+            }
+            val candidates: List<AutofillCipher> = when (autofillRequest.partition) {
+                is AutofillPartition.Login -> autofillRequest.uri
+                    ?.let { autofillCipherProvider.getLoginAutofillCiphers(uri = it) }
+                    .orEmpty()
+                is AutofillPartition.Card -> autofillCipherProvider.getCardAutofillCiphers()
+                is AutofillPartition.Identity -> autofillCipherProvider.getIdentityAutofillCiphers()
+            }
+            keepAlive.cancel()
+            busyState.value = false
+            when {
+                candidates.isEmpty() -> {
+                    setResult(Activity.RESULT_CANCELED)
+                    finish()
+                }
+                candidates.size == 1 -> completeWithCipher(candidates.first())
+                else -> candidatesState.value = candidates
+            }
+        }
+    }
+
+    /** 用一个匹配到的凭据完成自动填充（构建 Dataset 并回传给系统）。 */
+    private fun completeWithCipher(cipher: AutofillCipher) {
+        val cipherId = cipher.cipherId ?: run {
+            setResult(Activity.RESULT_CANCELED)
+            finish()
+            return
+        }
+        busyState.value = true
+        lifecycleScope.launch {
+            val cipherView = (vaultRepository.getCipher(cipherId = cipherId.toString()) as? GetCipherResult.Success)?.cipherView
+            if (cipherView == null) {
+                busyState.value = false
+                setResult(Activity.RESULT_CANCELED)
+                finish()
+                return@launch
+            }
+            autofillCompletionManager.completeAutofill(
+                activity = this@AutofillSaveUnlockActivity,
+                cipherView = cipherView,
+            )
         }
     }
 
@@ -307,6 +402,8 @@ private fun UnlockSaveDialog(
     onUnlockWithBiometrics: () -> Unit,
     onCancel: () -> Unit,
     unlockOnly: Boolean = false,
+    candidates: List<AutofillCipher> = emptyList(),
+    onCandidateSelected: (AutofillCipher) -> Unit = {},
 ) {
     Box(
         modifier = Modifier
@@ -327,9 +424,34 @@ private fun UnlockSaveDialog(
                     style = MaterialTheme.typography.headlineSmall,
                 )
                 Text(
-                    text = if (unlockOnly) "密码库已锁定，请先解锁以继续自动填充。" else "密码库已锁定，请先解锁以保存此账号。",
+                    text = if (unlockOnly && candidates.isNotEmpty()) "密码库已解锁，请选择要填充的账号。" else if (unlockOnly) "密码库已锁定，请先解锁以继续自动填充。" else "密码库已锁定，请先解锁以保存此账号。",
                     style = MaterialTheme.typography.bodyMedium,
                 )
+                if (candidates.isNotEmpty()) {
+                    candidates.forEach { candidate ->
+                        OutlinedButton(
+                            onClick = { onCandidateSelected(candidate) },
+                            enabled = !busyState.value,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(text = candidate.name)
+                                if (candidate.subtitle.isNotBlank()) {
+                                    Text(
+                                        text = candidate.subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    TextButton(
+                        onClick = onCancel,
+                        modifier = Modifier.align(Alignment.End),
+                    ) {
+                        Text("取消")
+                    }
+                } else {
                 OutlinedTextField(
                     value = passwordState.value,
                     onValueChange = {
@@ -382,6 +504,7 @@ private fun UnlockSaveDialog(
                     modifier = Modifier.align(Alignment.End),
                 ) {
                     Text("取消")
+                }
                 }
             }
         }
