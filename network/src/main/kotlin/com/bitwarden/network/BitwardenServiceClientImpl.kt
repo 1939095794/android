@@ -26,6 +26,7 @@ import com.bitwarden.network.service.DevicesService
 import com.bitwarden.network.service.DevicesServiceImpl
 import com.bitwarden.network.service.DigitalAssetLinkService
 import com.bitwarden.network.service.DigitalAssetLinkServiceImpl
+import javax.net.ssl.HostnameVerifier
 import com.bitwarden.network.service.DownloadService
 import com.bitwarden.network.service.DownloadServiceImpl
 import com.bitwarden.network.service.EventService
@@ -140,8 +141,13 @@ internal class BitwardenServiceClientImpl(
 
     override val digitalAssetLinkService: DigitalAssetLinkService by lazy {
         DigitalAssetLinkServiceImpl(
-            digitalAssetLinkApis = DAL_ENDPOINT_BASE_URLS.map { baseUrl ->
-                retrofits.createStaticRetrofit(baseUrl = baseUrl).create()
+            digitalAssetLinkApis = DAL_ENDPOINTS.map { (baseUrl, allowedIp) ->
+                retrofits.createStaticRetrofit(
+                    baseUrl = baseUrl,
+                    hostnameVerifier = allowedIp?.let { ip ->
+                        HostnameVerifier { hostname, _ -> hostname == ip }
+                    },
+                ).create()
             },
         )
     }
@@ -224,8 +230,8 @@ internal class BitwardenServiceClientImpl(
 /**
  * DAL 校验服务器端点列表（按优先级排序，客户端顺序尝试，网络失败自动切换下一台）。
  */
-private val DAL_ENDPOINT_BASE_URLS = listOf(
-    "https://sss.lbywuff.de:8443/dal/",
-    "https://cn.lbywuff.de:8443/dal/",
-    "https://proxy.lbywuff.de:8443/dal/",
+private val DAL_ENDPOINTS: List<Pair<String, String?>> = listOf(
+    "https://sss.lbywuff.de:8443/dal/" to null,
+    "https://8.137.195.141:8443/dal/" to "8.137.195.141",
+    "https://140.82.21.239:8443/dal/" to "140.82.21.239",
 )

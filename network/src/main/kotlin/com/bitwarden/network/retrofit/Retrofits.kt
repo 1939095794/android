@@ -3,6 +3,7 @@ package com.bitwarden.network.retrofit
 import com.bitwarden.network.interceptor.BaseUrlInterceptors
 import retrofit2.Retrofit
 import retrofit2.http.Url
+import javax.net.ssl.HostnameVerifier
 
 /**
  * A collection of various [Retrofit] instances that serve different purposes.
@@ -48,9 +49,11 @@ internal interface Retrofits {
      * @param isAuthenticated Indicates if the [Retrofit] instance should use authentication.
      * @param baseUrl The static base url associated with this retrofit instance. This can be
      * overridden with the [Url] annotation.
+     * @param hostnameVerifier Optional custom hostname verifier for IP-based endpoints.
      */
     fun createStaticRetrofit(
         isAuthenticated: Boolean = false,
         baseUrl: String = "https://api.bitwarden.com",
+        hostnameVerifier: HostnameVerifier? = null,
     ): Retrofit
 }

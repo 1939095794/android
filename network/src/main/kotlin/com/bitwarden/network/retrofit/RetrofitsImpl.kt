@@ -18,6 +18,7 @@ import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import timber.log.Timber
+import javax.net.ssl.HostnameVerifier
 
 /**
  * Primary implementation of [Retrofits].
@@ -78,13 +79,20 @@ internal class RetrofitsImpl(
 
     //region Static Retrofit
 
-    override fun createStaticRetrofit(isAuthenticated: Boolean, baseUrl: String): Retrofit {
+    override fun createStaticRetrofit(
+        isAuthenticated: Boolean,
+        baseUrl: String,
+        hostnameVerifier: HostnameVerifier?,
+    ): Retrofit {
         val baseClient = if (isAuthenticated) authenticatedOkHttpClient else baseOkHttpClient
         return baseRetrofitBuilder
             .baseUrl(baseUrl)
             .client(
                 baseClient
                     .newBuilder()
+                    .apply {
+                        hostnameVerifier?.let { verifier -> this.hostnameVerifier(verifier) }
+                    }
                     .addInterceptor(loggingInterceptor)
                     .addInterceptor(permissionInterceptor)
                     .build(),

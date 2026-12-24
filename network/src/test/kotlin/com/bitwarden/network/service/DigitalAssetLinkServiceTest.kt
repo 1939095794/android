@@ -14,7 +14,7 @@ class DigitalAssetLinkServiceTest : BaseServiceTest() {
     private val digitalAssetLinkApi: DigitalAssetLinkApi = retrofit.create()
 
     private val digitalAssetLinkService: DigitalAssetLinkService = DigitalAssetLinkServiceImpl(
-        digitalAssetLinkApi = digitalAssetLinkApi,
+        digitalAssetLinkApis = listOf(digitalAssetLinkApi),
     )
 
     @Test
