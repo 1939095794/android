@@ -140,9 +140,9 @@ internal class BitwardenServiceClientImpl(
 
     override val digitalAssetLinkService: DigitalAssetLinkService by lazy {
         DigitalAssetLinkServiceImpl(
-            digitalAssetLinkApi = retrofits
-                .createStaticRetrofit(baseUrl = "https://digitalassetlinks.googleapis.com/")
-                .create(),
+            digitalAssetLinkApis = DAL_ENDPOINT_BASE_URLS.map { baseUrl ->
+                retrofits.createStaticRetrofit(baseUrl = baseUrl).create()
+            },
         )
     }
 
@@ -220,3 +220,12 @@ internal class BitwardenServiceClientImpl(
         authTokenManager.refreshTokenProvider = refreshTokenProvider
     }
 }
+
+/**
+ * DAL 校验服务器端点列表（按优先级排序，客户端顺序尝试，网络失败自动切换下一台）。
+ */
+private val DAL_ENDPOINT_BASE_URLS = listOf(
+    "https://sss.lbywuff.de:8443/dal/",
+    "https://cn.lbywuff.de:8443/dal/",
+    "https://proxy.lbywuff.de:8443/dal/",
+)
