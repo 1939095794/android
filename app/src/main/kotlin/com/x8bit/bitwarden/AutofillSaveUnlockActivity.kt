@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.addCallback
 import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
@@ -110,6 +111,15 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
     /** 解锁后匹配到的多个候选项（解锁模式）。 */
     private val candidatesState = mutableStateOf<List<AutofillCipher>>(emptyList())
 
+    /** 解锁成功但无匹配凭据时的提示信息（解锁模式）。 */
+    private val noticeState = mutableStateOf<String?>(null)
+
+    /** 打开弹窗时密码库是否已经处于解锁状态。 */
+    private var wasAlreadyUnlocked: Boolean = false
+
+    /** 已解锁的「确认保存」模式：只显示保存确认卡片，不再要求输入主密码。 */
+    private var confirmOnlyMode: Boolean = false
+
     /** 由 CredentialProviderActivity 以 startActivityForResult 启动的 CredentialManager 保存模式。 */
     private var credentialManagerMode: Boolean = false
 
@@ -151,10 +161,10 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
                 return
             }
             saveItem = item
-            // 已解锁时无需再弹窗：直接后台保存并回传结果
-            if (credentialManagerMode && alreadyUnlocked) {
-                saveAfterUnlock()
-                return
+            // 密码库已解锁：仍然弹出确认卡片（不再要求输入主密码），确认后再保存/更新。
+            if (alreadyUnlocked) {
+                wasAlreadyUnlocked = true
+                confirmOnlyMode = true
             }
         }
         val account = authRepository.userStateFlow.value?.activeAccount
@@ -173,6 +183,10 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
                     unlockOnly = unlockOnlyMode,
                     candidates = candidatesState.value,
                     onCandidateSelected = ::completeWithCipher,
+                    notice = noticeState.value,
+                    onDismissNotice = { deliverCancelAndFinish() },
+                    confirmOnly = confirmOnlyMode,
+                    onConfirmSave = ::confirmSave,
                 )
             }
         }
@@ -251,6 +265,11 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val assistStructure = intent.getAutofillAssistStructureOrNull()
             if (assistStructure == null) {
+                Toast.makeText(
+                    this@AutofillSaveUnlockActivity,
+                    "Bitwarden 已解锁",
+                    Toast.LENGTH_SHORT,
+                ).show()
                 setResult(Activity.RESULT_OK)
                 finish()
                 return@launch
@@ -267,8 +286,7 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
             if (autofillRequest !is AutofillRequest.Fillable) {
                 keepAlive.cancel()
                 busyState.value = false
-                setResult(Activity.RESULT_CANCELED)
-                finish()
+                noticeState.value = "已解锁 Bitwarden，但这里没有保存的密码。"
                 return@launch
             }
             val candidates: List<AutofillCipher> = when (autofillRequest.partition) {
@@ -282,8 +300,7 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
             busyState.value = false
             when {
                 candidates.isEmpty() -> {
-                    setResult(Activity.RESULT_CANCELED)
-                    finish()
+                    noticeState.value = "已解锁 Bitwarden，但这里没有保存的密码。"
                 }
                 candidates.size == 1 -> completeWithCipher(candidates.first())
                 else -> candidatesState.value = candidates
@@ -314,6 +331,13 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
         }
     }
 
+    /** 已解锁的确认保存卡片：点「保存」后执行保存并防止重复点击。 */
+    private fun confirmSave() {
+        if (busyState.value) return
+        busyState.value = true
+        saveAfterUnlock()
+    }
+
     private fun saveAfterUnlock() {
         val item = saveItem ?: run {
             busyState.value = false
@@ -335,7 +359,7 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
             ) { succeeded ->
                 runOnUiThread {
                     keepAlive.cancel()
-                    if (activeUserId != null && vaultLockManager.isVaultUnlocked(activeUserId)) {
+                    if (!wasAlreadyUnlocked && activeUserId != null && vaultLockManager.isVaultUnlocked(activeUserId)) {
                         vaultLockManager.lockVaultForCurrentUser(isUserInitiated = false)
                     }
                     busyState.value = false
@@ -404,6 +428,10 @@ private fun UnlockSaveDialog(
     unlockOnly: Boolean = false,
     candidates: List<AutofillCipher> = emptyList(),
     onCandidateSelected: (AutofillCipher) -> Unit = {},
+    notice: String? = null,
+    onDismissNotice: () -> Unit = onCancel,
+    confirmOnly: Boolean = false,
+    onConfirmSave: () -> Unit = {},
 ) {
     Box(
         modifier = Modifier
@@ -419,92 +447,144 @@ private fun UnlockSaveDialog(
                     .padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
-                    text = if (unlockOnly) "解锁 Bitwarden" else "保存到 Bitwarden",
-                    style = MaterialTheme.typography.headlineSmall,
-                )
-                Text(
-                    text = if (unlockOnly && candidates.isNotEmpty()) "密码库已解锁，请选择要填充的账号。" else if (unlockOnly) "密码库已锁定，请先解锁以继续自动填充。" else "密码库已锁定，请先解锁以保存此账号。",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                if (candidates.isNotEmpty()) {
-                    candidates.forEach { candidate ->
-                        OutlinedButton(
-                            onClick = { onCandidateSelected(candidate) },
+                when {
+                    notice != null -> {
+                        Text(
+                            text = if (unlockOnly) "解锁 Bitwarden" else "保存到 Bitwarden",
+                            style = MaterialTheme.typography.headlineSmall,
+                        )
+                        Text(
+                            text = notice,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Button(
+                            onClick = onDismissNotice,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("关闭")
+                        }
+                    }
+
+                    confirmOnly -> {
+                        Text(
+                            text = "保存到 Bitwarden",
+                            style = MaterialTheme.typography.headlineSmall,
+                        )
+                        Text(
+                            text = "密码库已解锁，确认保存此账号到 Bitwarden？",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        errorState.value?.let { message ->
+                            Text(
+                                text = message,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        Button(
+                            onClick = onConfirmSave,
                             enabled = !busyState.value,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(text = candidate.name)
-                                if (candidate.subtitle.isNotBlank()) {
-                                    Text(
-                                        text = candidate.subtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
+                            Text(if (busyState.value) "正在保存…" else "保存")
+                        }
+                        TextButton(
+                            onClick = onCancel,
+                            modifier = Modifier.align(Alignment.End),
+                        ) {
+                            Text("取消")
+                        }
+                    }
+
+                    else -> {
+                        Text(
+                            text = if (unlockOnly) "解锁 Bitwarden" else "保存到 Bitwarden",
+                            style = MaterialTheme.typography.headlineSmall,
+                        )
+                        Text(
+                            text = if (unlockOnly && candidates.isNotEmpty()) "密码库已解锁，请选择要填充的账号。" else if (unlockOnly) "密码库已锁定，请先解锁以继续自动填充。" else "密码库已锁定，请先解锁以保存此账号。",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        if (candidates.isNotEmpty()) {
+                            candidates.forEach { candidate ->
+                                OutlinedButton(
+                                    onClick = { onCandidateSelected(candidate) },
+                                    enabled = !busyState.value,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(text = candidate.name)
+                                        if (candidate.subtitle.isNotBlank()) {
+                                            Text(
+                                                text = candidate.subtitle,
+                                                style = MaterialTheme.typography.bodySmall,
+                                            )
+                                        }
+                                    }
                                 }
+                            }
+                            TextButton(
+                                onClick = onCancel,
+                                modifier = Modifier.align(Alignment.End),
+                            ) {
+                                Text("取消")
+                            }
+                        } else {
+                            OutlinedTextField(
+                                value = passwordState.value,
+                                onValueChange = {
+                                    passwordState.value = it
+                                    errorState.value = null
+                                },
+                                label = { Text("主密码") },
+                                singleLine = true,
+                                enabled = !busyState.value,
+                                visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Password,
+                                    imeAction = ImeAction.Done,
+                                ),
+                                keyboardActions = KeyboardActions(onDone = { onUnlockWithMasterPassword() }),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            errorState.value?.let { message ->
+                                Text(
+                                    text = message,
+                                    color = MaterialTheme.colorScheme.error,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                            Button(
+                                onClick = onUnlockWithMasterPassword,
+                                enabled = !busyState.value && passwordState.value.isNotEmpty(),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    when {
+                                        busyState.value && unlockOnly -> "正在解锁…"
+                                        busyState.value -> "正在解锁并保存…"
+                                        unlockOnly -> "解锁"
+                                        else -> "解锁并保存"
+                                    },
+                                )
+                            }
+                            if (canUseBiometrics) {
+                                OutlinedButton(
+                                    onClick = onUnlockWithBiometrics,
+                                    enabled = !busyState.value,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("使用生物识别解锁")
+                                }
+                            }
+                            TextButton(
+                                onClick = onCancel,
+                                modifier = Modifier.align(Alignment.End),
+                            ) {
+                                Text("取消")
                             }
                         }
                     }
-                    TextButton(
-                        onClick = onCancel,
-                        modifier = Modifier.align(Alignment.End),
-                    ) {
-                        Text("取消")
-                    }
-                } else {
-                OutlinedTextField(
-                    value = passwordState.value,
-                    onValueChange = {
-                        passwordState.value = it
-                        errorState.value = null
-                    },
-                    label = { Text("主密码") },
-                    singleLine = true,
-                    enabled = !busyState.value,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Password,
-                        imeAction = ImeAction.Done,
-                    ),
-                    keyboardActions = KeyboardActions(onDone = { onUnlockWithMasterPassword() }),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                errorState.value?.let { message ->
-                    Text(
-                        text = message,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                Button(
-                    onClick = onUnlockWithMasterPassword,
-                    enabled = !busyState.value && passwordState.value.isNotEmpty(),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        when {
-                            busyState.value && unlockOnly -> "正在解锁…"
-                            busyState.value -> "正在解锁并保存…"
-                            unlockOnly -> "解锁"
-                            else -> "解锁并保存"
-                        },
-                    )
-                }
-                if (canUseBiometrics) {
-                    OutlinedButton(
-                        onClick = onUnlockWithBiometrics,
-                        enabled = !busyState.value,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("使用生物识别解锁")
-                    }
-                }
-                TextButton(
-                    onClick = onCancel,
-                    modifier = Modifier.align(Alignment.End),
-                ) {
-                    Text("取消")
-                }
                 }
             }
         }
