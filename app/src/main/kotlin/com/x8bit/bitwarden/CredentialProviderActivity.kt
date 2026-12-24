@@ -1,11 +1,15 @@
 package com.x8bit.bitwarden
 
+import android.app.Activity
 import android.app.ComponentCaller
+import android.os.Build
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.credentials.exceptions.CreateCredentialCancellationException
+import androidx.credentials.provider.PendingIntentHandler
 import com.bitwarden.annotation.OmitFromCoverage
 import com.bitwarden.ui.platform.base.util.toAndroidAppUriString
 import com.bitwarden.ui.platform.util.validate
@@ -114,19 +118,19 @@ class CredentialProviderActivity : ComponentActivity() {
      */
     private fun handlePasswordSaveIfNeeded(intent: Intent): Boolean {
         val createRequest = intent.getCreateCredentialRequestOrNull() ?: return false
-        val passwordRequest = createRequest.createPasswordCredentialRequest ?: return false
-        // Switch to the account selected in the system save prompt, if needed.
-        viewModel.switchAccountIfNeeded(createRequest.userId)
-        val uri = createRequest.providerRequest.callingRequest.origin?.toString()
-            ?.takeIf { it.isNotBlank() }
-            ?: createRequest.callingAppInfo.packageName.toAndroidAppUriString()
-        val saveIntent = Intent(this, AutofillSaveUnlockActivity::class.java).apply {
-            putExtra(EXTRA_CREDENTIAL_MANAGER_MODE, true)
-            putExtra(EXTRA_CREDENTIAL_USERNAME, passwordRequest.id)
-            putExtra(EXTRA_CREDENTIAL_PASSWORD, passwordRequest.password)
-            putExtra(EXTRA_CREDENTIAL_URI, uri)
+        if (createRequest.createPasswordCredentialRequest == null) return false
+        // CredentialManager 的密码保存入口只做静默应答：真正的保存与解锁小窗由
+        // AutofillService 的 onSaveRequest 路径（AutofillSaveUnlockActivity）统一负责，
+        // 避免同时弹出两个界面或把 MainActivity 带到前台。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val resultIntent = Intent()
+            PendingIntentHandler.setCreateCredentialException(
+                intent = resultIntent,
+                exception = CreateCredentialCancellationException(),
+            )
+            setResult(Activity.RESULT_OK, resultIntent)
         }
-        saveUnlockLauncher.launch(saveIntent)
+        finish()
         return true
     }
 }

@@ -1,6 +1,5 @@
 package com.x8bit.bitwarden.data.autofill.processor
 
-import android.os.Build
 import android.os.CancellationSignal
 import android.service.autofill.FillCallback
 import android.service.autofill.FillRequest
@@ -91,12 +90,6 @@ class AutofillProcessorImpl(
         request: SaveRequest,
         saveCallback: SaveCallback,
     ) {
-        // Android 14+ 密码保存由 CredentialManager 的 CreatePassword 流程统一处理（独立解锁小窗），
-        // 这里不再响应旧版 AutofillService 保存，避免同一次保存触发两个界面。
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            saveCallback.onSuccess()
-            return
-        }
         if (settingsRepository.isAutofillSavePromptDisabled) {
             saveCallback.onSuccess()
             return
@@ -172,17 +165,12 @@ class AutofillProcessorImpl(
             is AutofillRequest.Fillable -> {
                 Timber.d("Autofill request is Fillable -- ${fillRequest.id}")
                 val filledData = filledDataBuilder.build(autofillRequest = autofillRequest)
-                // Android 14+ 不再附带旧版自动填充保存提示，统一由 CredentialManager 处理。
-                val saveInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    null
-                } else {
-                    saveInfoBuilder.build(
-                        autofillPartition = autofillRequest.partition,
-                        fillRequest = fillRequest,
-                        packageName = autofillRequest.packageName,
-                        isUpdate = isMatchingVaultItem(autofillRequest),
-                    )
-                }
+                val saveInfo = saveInfoBuilder.build(
+                    autofillPartition = autofillRequest.partition,
+                    fillRequest = fillRequest,
+                    packageName = autofillRequest.packageName,
+                    isUpdate = isMatchingVaultItem(autofillRequest),
+                )
                 val response = fillResponseBuilder.build(
                     autofillAppInfo = autofillAppInfo,
                     filledData = filledData,
