@@ -167,6 +167,9 @@ class CredentialProviderActivity : ComponentActivity() {
         }
         val unlockIntent = Intent(this, AutofillSaveUnlockActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            // 系统把原始 BeginGetCredentialRequest 等 extras 注入到 AuthenticationAction 的
+            // PendingIntent 中；解锁小窗需要它来构建解锁后的 BeginGetCredentialResponse。
+            putExtras(intent)
             putExtra(EXTRA_UNLOCK_ONLY_MODE, true)
         }
         unlockOnlyLauncher.launch(unlockIntent)

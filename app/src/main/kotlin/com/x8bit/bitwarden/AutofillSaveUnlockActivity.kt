@@ -38,6 +38,8 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CreatePasswordResponse
 import androidx.credentials.exceptions.CreateCredentialCancellationException
 import androidx.credentials.exceptions.CreateCredentialUnknownException
+import androidx.credentials.provider.BeginGetCredentialRequest
+import androidx.credentials.provider.BeginGetCredentialResponse
 import androidx.credentials.provider.PendingIntentHandler
 import androidx.lifecycle.lifecycleScope
 import com.bitwarden.annotation.OmitFromCoverage
@@ -52,11 +54,14 @@ import com.x8bit.bitwarden.data.autofill.manager.AutofillSaveManager
 import com.x8bit.bitwarden.data.autofill.util.getAutofillAssistStructureOrNull
 import com.x8bit.bitwarden.data.autofill.util.toAutofillAppInfo
 import com.x8bit.bitwarden.data.autofill.util.getAutofillSaveItemOrNull
+import com.x8bit.bitwarden.data.credentials.manager.BitwardenCredentialManager
+import com.x8bit.bitwarden.data.credentials.model.GetCredentialsRequest
 import com.x8bit.bitwarden.data.vault.manager.VaultLockManager
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
 import dagger.hilt.android.AndroidEntryPoint
 import timber.log.Timber
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -88,6 +93,9 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
 
     @Inject
     lateinit var autofillUnlockCompletionManager: AutofillUnlockCompletionManager
+
+    @Inject
+    lateinit var bitwardenCredentialManager: BitwardenCredentialManager
 
     private var saveItem: com.x8bit.bitwarden.data.autofill.model.AutofillSaveItem? = null
     private var canUseBiometrics: Boolean = false
@@ -267,8 +275,7 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val assistStructure = intent.getAutofillAssistStructureOrNull()
             if (assistStructure == null) {
-                setResult(Activity.RESULT_OK)
-                finish()
+                completeCredentialManagerAfterUnlock()
                 return@launch
             }
             busyState.value = true
@@ -300,6 +307,59 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
             } finally {
                 keepAlive.cancel()
             }
+        }
+    }
+
+    /**
+     * CredentialManager 的 AuthenticationAction 解锁路径。官方要求解锁成功后构建
+     * BeginGetCredentialResponse 并通过 PendingIntentHandler.setBeginGetCredentialResponse
+     * 放进结果 Intent，系统凭据选择器才会用真实凭据条目替换「解锁」项（无需刷新网页）。
+     */
+    private suspend fun CoroutineScope.completeCredentialManagerAfterUnlock() {
+        val beginRequest = runCatching {
+            PendingIntentHandler.retrieveBeginGetCredentialRequest(intent)
+        }.getOrNull()
+        val userId = authRepository.userStateFlow.value?.activeUserId
+        if (beginRequest == null || userId == null) {
+            Timber.w("CredentialManager unlock request or active user missing")
+            setResult(Activity.RESULT_OK)
+            finish()
+            return
+        }
+        busyState.value = true
+        val keepAlive = launch { vaultRepository.vaultDataStateFlow.collect { } }
+        try {
+            withTimeoutOrNull(WAIT_FOR_DECRYPT_TIMEOUT_MS) {
+                vaultRepository.decryptCipherListResultStateFlow.first { it is DataState.Loaded }
+            }
+            val entries = bitwardenCredentialManager
+                .getCredentialEntries(
+                    getCredentialsRequest = GetCredentialsRequest(
+                        userId = userId,
+                        requestData = BeginGetCredentialRequest.asBundle(beginRequest),
+                    ),
+                )
+                .getOrNull()
+            busyState.value = false
+            if (entries != null) {
+                val resultIntent = Intent()
+                PendingIntentHandler.setBeginGetCredentialResponse(
+                    resultIntent,
+                    BeginGetCredentialResponse(credentialEntries = entries),
+                )
+                setResult(Activity.RESULT_OK, resultIntent)
+            } else {
+                Timber.w("Failed to build credential entries after unlock")
+                setResult(Activity.RESULT_OK)
+            }
+            finish()
+        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+            Timber.e(e, "Failed to build credential manager response after unlock")
+            busyState.value = false
+            setResult(Activity.RESULT_OK)
+            finish()
+        } finally {
+            keepAlive.cancel()
         }
     }
 
