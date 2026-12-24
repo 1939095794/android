@@ -110,6 +110,12 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
     /** 解锁后匹配到的多个候选项（解锁模式）。 */
     private val candidatesState = mutableStateOf<List<AutofillCipher>>(emptyList())
 
+    /** 是否显示主密码输入表单；有指纹时初始为 false（自动弹指纹），无指纹直接显示主密码。 */
+    private val usePasswordInputState = mutableStateOf(false)
+
+    /** 是否已经自动弹出过指纹验证，避免重复触发。 */
+    private var autoBiometricTriggered = false
+
     /** 由 CredentialProviderActivity 以 startActivityForResult 启动的 CredentialManager 保存模式。 */
     private var credentialManagerMode: Boolean = false
 
@@ -160,6 +166,8 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
         val account = authRepository.userStateFlow.value?.activeAccount
         canUseBiometrics = account?.isBiometricsEnabled == true &&
             authRepository.getOrCreateCipher(account.userId) != null
+        // 有指纹时优先自动弹指纹；没有指纹就直接显示主密码输入。
+        usePasswordInputState.value = !canUseBiometrics
         setContent {
             BitwardenTheme {
                 UnlockSaveDialog(
@@ -173,9 +181,25 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
                     unlockOnly = unlockOnlyMode,
                     candidates = candidatesState.value,
                     onCandidateSelected = ::completeWithCipher,
+                    usePasswordInput = usePasswordInputState.value,
+                    onUseMasterPassword = { usePasswordInputState.value = true },
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        promptBiometricsIfNeeded()
+    }
+
+    /** 有指纹时自动弹一次系统指纹验证；取消/失败后回退主密码输入。 */
+    private fun promptBiometricsIfNeeded() {
+        if (!canUseBiometrics || autoBiometricTriggered || usePasswordInputState.value ||
+            candidatesState.value.isNotEmpty() || busyState.value || isFinishing
+        ) return
+        autoBiometricTriggered = true
+        unlockWithBiometrics()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -222,9 +246,15 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
                     handleUnlockResult(result)
                 }
             },
-            onCancel = { },
-            onLockOut = { errorState.value = "生物识别已锁定，请使用主密码" },
-            onError = { errorState.value = "生物识别失败，请使用主密码" },
+            onCancel = { usePasswordInputState.value = true },
+            onLockOut = {
+                errorState.value = "生物识别已锁定，请使用主密码"
+                usePasswordInputState.value = true
+            },
+            onError = {
+                errorState.value = "生物识别失败，请使用主密码"
+                usePasswordInputState.value = true
+            },
             cipher = cipher,
         )
     }
@@ -402,6 +432,8 @@ private fun UnlockSaveDialog(
     unlockOnly: Boolean = false,
     candidates: List<AutofillCipher> = emptyList(),
     onCandidateSelected: (AutofillCipher) -> Unit = {},
+    usePasswordInput: Boolean = true,
+    onUseMasterPassword: () -> Unit = {},
 ) {
     Box(
         modifier = Modifier
@@ -414,18 +446,14 @@ private fun UnlockSaveDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(
-                    text = if (unlockOnly) "解锁 Bitwarden" else "保存到 Bitwarden",
-                    style = MaterialTheme.typography.headlineSmall,
-                )
-                Text(
-                    text = if (unlockOnly && candidates.isNotEmpty()) "密码库已解锁，请选择要填充的账号。" else if (unlockOnly) "密码库已锁定，请先解锁以继续自动填充。" else "密码库已锁定，请先解锁以保存此账号。",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
                 if (candidates.isNotEmpty()) {
+                    Text(
+                        text = "选择要填充的账号",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
                     candidates.forEach { candidate ->
                         OutlinedButton(
                             onClick = { onCandidateSelected(candidate) },
@@ -450,59 +478,84 @@ private fun UnlockSaveDialog(
                         Text("取消")
                     }
                 } else {
-                OutlinedTextField(
-                    value = passwordState.value,
-                    onValueChange = {
-                        passwordState.value = it
-                        errorState.value = null
-                    },
-                    label = { Text("主密码") },
-                    singleLine = true,
-                    enabled = !busyState.value,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Password,
-                        imeAction = ImeAction.Done,
-                    ),
-                    keyboardActions = KeyboardActions(onDone = { onUnlockWithMasterPassword() }),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                errorState.value?.let { message ->
                     Text(
-                        text = message,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
+                        text = if (unlockOnly) "解锁 Bitwarden" else "保存到 Bitwarden",
+                        style = MaterialTheme.typography.titleMedium,
                     )
-                }
-                Button(
-                    onClick = onUnlockWithMasterPassword,
-                    enabled = !busyState.value && passwordState.value.isNotEmpty(),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        when {
-                            busyState.value && unlockOnly -> "正在解锁…"
-                            busyState.value -> "正在解锁并保存…"
-                            unlockOnly -> "解锁"
-                            else -> "解锁并保存"
-                        },
-                    )
-                }
-                if (canUseBiometrics) {
-                    OutlinedButton(
-                        onClick = onUnlockWithBiometrics,
-                        enabled = !busyState.value,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("使用生物识别解锁")
+                    if (!usePasswordInput) {
+                        // 指纹优先：立即自动弹系统指纹，界面保持极简。
+                        Text(
+                            text = "请使用指纹解锁",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        TextButton(
+                            onClick = onUseMasterPassword,
+                            enabled = !busyState.value,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("使用主密码")
+                        }
+                        TextButton(
+                            onClick = onCancel,
+                            modifier = Modifier.align(Alignment.End),
+                        ) {
+                            Text("取消")
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = passwordState.value,
+                            onValueChange = {
+                                passwordState.value = it
+                                errorState.value = null
+                            },
+                            label = { Text("主密码") },
+                            singleLine = true,
+                            enabled = !busyState.value,
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                imeAction = ImeAction.Done,
+                            ),
+                            keyboardActions = KeyboardActions(onDone = { onUnlockWithMasterPassword() }),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        errorState.value?.let { message ->
+                            Text(
+                                text = message,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        Button(
+                            onClick = onUnlockWithMasterPassword,
+                            enabled = !busyState.value && passwordState.value.isNotEmpty(),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                when {
+                                    busyState.value && unlockOnly -> "正在解锁…"
+                                    busyState.value -> "正在解锁并保存…"
+                                    unlockOnly -> "解锁"
+                                    else -> "解锁并保存"
+                                },
+                            )
+                        }
+                        if (canUseBiometrics) {
+                            TextButton(
+                                onClick = onUnlockWithBiometrics,
+                                enabled = !busyState.value,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("使用指纹解锁")
+                            }
+                        }
+                        TextButton(
+                            onClick = onCancel,
+                            modifier = Modifier.align(Alignment.End),
+                        ) {
+                            Text("取消")
+                        }
                     }
-                }
-                TextButton(
-                    onClick = onCancel,
-                    modifier = Modifier.align(Alignment.End),
-                ) {
-                    Text("取消")
-                }
                 }
             }
         }

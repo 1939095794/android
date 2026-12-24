@@ -1,11 +1,15 @@
 package com.x8bit.bitwarden
 
+import android.app.Activity
 import android.app.ComponentCaller
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.credentials.exceptions.CreateCredentialCancellationException
+import androidx.credentials.provider.PendingIntentHandler
 import com.bitwarden.annotation.OmitFromCoverage
 import com.bitwarden.ui.platform.base.util.toAndroidAppUriString
 import com.bitwarden.ui.platform.util.validate
@@ -118,8 +122,23 @@ class CredentialProviderActivity : ComponentActivity() {
      * password-creation request and was consumed here (do NOT launch MainActivity).
      */
     private fun handlePasswordSaveIfNeeded(intent: Intent): Boolean {
-        val createRequest = intent.getCreateCredentialRequestOrNull() ?: return false
-        val passwordRequest = createRequest.createPasswordCredentialRequest ?: return false
+        val isCreatePasswordAction = intent.action == CREATE_PASSWORD_ACTION
+        val createRequest = intent.getCreateCredentialRequestOrNull()
+        val passwordRequest = createRequest?.createPasswordCredentialRequest
+        if (createRequest == null || passwordRequest == null) {
+            if (!isCreatePasswordAction) return false
+            // 密码保存请求解析异常：静默取消，绝不落到 MainActivity。
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val resultIntent = Intent()
+                PendingIntentHandler.setCreateCredentialException(
+                    intent = resultIntent,
+                    exception = CreateCredentialCancellationException(),
+                )
+                setResult(Activity.RESULT_OK, resultIntent)
+            }
+            finish()
+            return true
+        }
         // 切换系统保存提示里选中的账号（与 CredentialProviderViewModel 原逻辑一致）
         viewModel.switchAccountIfNeeded(createRequest.userId)
         val uri = createRequest.providerRequest.callingRequest.origin?.toString()
@@ -154,3 +173,6 @@ class CredentialProviderActivity : ComponentActivity() {
         return true
     }
 }
+
+private const val CREATE_PASSWORD_ACTION: String =
+    "com.x8bit.bitwarden.credentials.ACTION_CREATE_PASSWORD"
