@@ -19,6 +19,7 @@ import com.bitwarden.data.autofill.util.AUTOFILL_SELECTION_DATA_KEY
 import com.bitwarden.ui.platform.util.getSafeParcelableExtra
 import com.x8bit.bitwarden.AutofillCallbackActivity
 import com.x8bit.bitwarden.AutofillSaveUnlockActivity
+import com.x8bit.bitwarden.EXTRA_UNLOCK_ONLY_MODE
 import com.x8bit.bitwarden.MainActivity
 import com.x8bit.bitwarden.data.autofill.model.AutofillAppInfo
 import com.x8bit.bitwarden.data.autofill.model.AutofillCallbackData
@@ -52,6 +53,17 @@ fun createAutofillSelectionIntent(
                 ),
             )
         }
+
+
+/**
+ * Creates an [Intent] that opens the standalone unlock dialog (floating over the caller app)
+ * when the user taps the locked Bitwarden suggestion in the autofill UI.
+ */
+fun createAutofillUnlockOnlyIntent(context: Context): Intent =
+    Intent(context, AutofillSaveUnlockActivity::class.java).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        putExtra(EXTRA_UNLOCK_ONLY_MODE, true)
+    }
 
 /**
  * Creates an [IntentSender] built with the data required for performing an Autofill callback

@@ -92,36 +92,50 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
     /** 由 CredentialProviderActivity 以 startActivityForResult 启动的 CredentialManager 保存模式。 */
     private var credentialManagerMode: Boolean = false
 
+    /** 仅解锁模式：供自动填充解锁建议使用，解锁后直接返回，不回锁、不保存。 */
+    private var unlockOnlyMode: Boolean = false
+
     /** 是否已经把结果通过 setResult 回传（防止重复）。 */
     private var resultDelivered: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         credentialManagerMode = intent.getBooleanExtra(EXTRA_CREDENTIAL_MANAGER_MODE, false)
+        unlockOnlyMode = intent.getBooleanExtra(EXTRA_UNLOCK_ONLY_MODE, false)
         // 返回键/手势取消：CredentialManager 模式也要回传取消结果（而非仅 finish）
         onBackPressedDispatcher.addCallback(this) { deliverCancelAndFinish() }
-        val item: com.x8bit.bitwarden.data.autofill.model.AutofillSaveItem? =
-            if (credentialManagerMode) {
-                intent.getStringExtra(EXTRA_CREDENTIAL_PASSWORD)?.let { password ->
-                    com.x8bit.bitwarden.data.autofill.model.AutofillSaveItem.Login(
-                        username = intent.getStringExtra(EXTRA_CREDENTIAL_USERNAME),
-                        password = password,
-                        uri = intent.getStringExtra(EXTRA_CREDENTIAL_URI),
-                    )
-                }
-            } else {
-                intent.getAutofillSaveItemOrNull()
-            }
-        if (item == null) {
-            deliverCancelAndFinish()
-            return
-        }
-        saveItem = item
-        // 已解锁时无需再弹窗：直接后台保存并回传结果
         val unlockedUserId = authRepository.userStateFlow.value?.activeUserId
-        if (credentialManagerMode && unlockedUserId != null && vaultLockManager.isVaultUnlocked(unlockedUserId)) {
-            saveAfterUnlock()
-            return
+        val alreadyUnlocked = unlockedUserId != null && vaultLockManager.isVaultUnlocked(unlockedUserId)
+        if (unlockOnlyMode) {
+            // 自动填充「解锁」建议：只需解锁并返回，保持解锁状态、不保存任何东西。
+            if (alreadyUnlocked) {
+                setResult(Activity.RESULT_OK)
+                finish()
+                return
+            }
+        } else {
+            val item: com.x8bit.bitwarden.data.autofill.model.AutofillSaveItem? =
+                if (credentialManagerMode) {
+                    intent.getStringExtra(EXTRA_CREDENTIAL_PASSWORD)?.let { password ->
+                        com.x8bit.bitwarden.data.autofill.model.AutofillSaveItem.Login(
+                            username = intent.getStringExtra(EXTRA_CREDENTIAL_USERNAME),
+                            password = password,
+                            uri = intent.getStringExtra(EXTRA_CREDENTIAL_URI),
+                        )
+                    }
+                } else {
+                    intent.getAutofillSaveItemOrNull()
+                }
+            if (item == null) {
+                deliverCancelAndFinish()
+                return
+            }
+            saveItem = item
+            // 已解锁时无需再弹窗：直接后台保存并回传结果
+            if (credentialManagerMode && alreadyUnlocked) {
+                saveAfterUnlock()
+                return
+            }
         }
         val account = authRepository.userStateFlow.value?.activeAccount
         canUseBiometrics = account?.isBiometricsEnabled == true &&
@@ -138,6 +152,16 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
                     onCancel = { deliverCancelAndFinish() },
                 )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        // 同一次保存被 Autofill 与 CredentialManager 两条路径同时触发时，只保留一个弹窗实例；
+        // 若第二次来自 CredentialManager，则升级为 CM 模式，保存完成后回传 CreatePasswordResponse。
+        if (intent.getBooleanExtra(EXTRA_CREDENTIAL_MANAGER_MODE, false)) {
+            credentialManagerMode = true
         }
     }
 
@@ -182,7 +206,12 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
 
     private fun handleUnlockResult(result: VaultUnlockResult) {
         if (result is VaultUnlockResult.Success) {
-            saveAfterUnlock()
+            if (unlockOnlyMode) {
+                setResult(Activity.RESULT_OK)
+                finish()
+            } else {
+                saveAfterUnlock()
+            }
         } else {
             busyState.value = false
             errorState.value = "主密码不正确，请重试"
@@ -263,6 +292,7 @@ const val EXTRA_CREDENTIAL_MANAGER_MODE: String = "credential_manager_mode"
 const val EXTRA_CREDENTIAL_USERNAME: String = "credential_manager_username"
 const val EXTRA_CREDENTIAL_PASSWORD: String = "credential_manager_password"
 const val EXTRA_CREDENTIAL_URI: String = "credential_manager_uri"
+const val EXTRA_UNLOCK_ONLY_MODE: String = "unlock_only_mode"
 
 private const val WAIT_FOR_DECRYPT_TIMEOUT_MS: Long = 5_000L
 

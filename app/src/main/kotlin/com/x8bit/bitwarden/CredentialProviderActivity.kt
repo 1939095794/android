@@ -1,19 +1,17 @@
 package com.x8bit.bitwarden
 
-import android.app.Activity
 import android.app.ComponentCaller
-import android.os.Build
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.credentials.exceptions.CreateCredentialCancellationException
-import androidx.credentials.provider.PendingIntentHandler
 import com.bitwarden.annotation.OmitFromCoverage
 import com.bitwarden.ui.platform.base.util.toAndroidAppUriString
 import com.bitwarden.ui.platform.util.validate
 import com.x8bit.bitwarden.data.credentials.BitwardenCredentialProviderService
+import com.x8bit.bitwarden.data.credentials.manager.EXTRA_KEY_USER_ID
+import com.x8bit.bitwarden.data.credentials.manager.UNLOCK_ACCOUNT_ACTION
 import com.x8bit.bitwarden.data.credentials.util.getCreateCredentialRequestOrNull
 import dagger.hilt.android.AndroidEntryPoint
 
@@ -24,21 +22,12 @@ import dagger.hilt.android.AndroidEntryPoint
  * our own PendingIntents can launch it. This protects against external apps attempting
  * to extract vault credentials by sending malicious intents via CredentialManager.
  *
- * All credential flows (FIDO2 passkeys, password credentials) are routed through this
+ * Credential flows (FIDO2 passkeys, password credentials) are routed through this
  * activity when triggered by the Android CredentialManager framework via our
  * [BitwardenCredentialProviderService].
  *
- * ## Architecture
- *
- * This activity does not host any UI itself. It acts as a trampoline that:
- * 1. Receives the credential intent from the CredentialManager framework
- * 2. Sets the pending credential request via [CredentialProviderViewModel], which stores
- *    it in `CredentialProviderRequestManager` for secure relay to `MainViewModel`
- * 3. Launches [MainActivity] to handle the actual credential UI
- * 4. Forwards the result back to the CredentialManager framework
- *
- * This preserves the single-Activity architecture where all UI is hosted by MainActivity,
- * while still allowing the CredentialManager framework to receive results properly.
+ * 密码保存（CreatePassword）与自动填充解锁（UNLOCK_ACCOUNT）走独立的解锁小窗
+ * （[AutofillSaveUnlockActivity]），不启动 [MainActivity]；其余流程仍由 MainActivity 处理。
  */
 @OmitFromCoverage
 @AndroidEntryPoint
@@ -68,13 +57,22 @@ class CredentialProviderActivity : ComponentActivity() {
         finish()
     }
 
+    /**
+     * Launcher for the unlock-only standalone dialog used by the autofill unlock suggestion.
+     */
+    private val unlockOnlyLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        setResult(result.resultCode, result.data)
+        finish()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         intent = intent.validate()
         super.onCreate(savedInstanceState)
 
         if (savedInstanceState == null) {
-            // 密码保存（CredentialManager CreatePassword）走独立解锁小窗，绝不启动 MainActivity。
-            if (!handlePasswordSaveIfNeeded(intent)) {
+            if (!handleStandaloneIfNeeded(intent)) {
                 // Process credential intent (sets pending request on CredentialProviderRequestManager)
                 viewModel.processIntentSync(intent)
                 launchMainActivityForResult()
@@ -96,7 +94,7 @@ class CredentialProviderActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         val newIntent = intent.validate()
         super.onNewIntent(newIntent)
-        if (!handlePasswordSaveIfNeeded(newIntent)) {
+        if (!handleStandaloneIfNeeded(newIntent)) {
             viewModel.processIntentSync(newIntent)
             launchMainActivityForResult()
         }
@@ -105,11 +103,14 @@ class CredentialProviderActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent, caller: ComponentCaller) {
         val newIntent = intent.validate()
         super.onNewIntent(newIntent, caller)
-        if (!handlePasswordSaveIfNeeded(newIntent)) {
+        if (!handleStandaloneIfNeeded(newIntent)) {
             viewModel.processIntentSync(newIntent)
             launchMainActivityForResult()
         }
     }
+
+    private fun handleStandaloneIfNeeded(intent: Intent): Boolean =
+        handlePasswordSaveIfNeeded(intent) || handleUnlockAccountIfNeeded(intent)
 
     /**
      * Handles CredentialManager password creation (saving a password to the vault) with the
@@ -118,19 +119,38 @@ class CredentialProviderActivity : ComponentActivity() {
      */
     private fun handlePasswordSaveIfNeeded(intent: Intent): Boolean {
         val createRequest = intent.getCreateCredentialRequestOrNull() ?: return false
-        if (createRequest.createPasswordCredentialRequest == null) return false
-        // CredentialManager 的密码保存入口只做静默应答：真正的保存与解锁小窗由
-        // AutofillService 的 onSaveRequest 路径（AutofillSaveUnlockActivity）统一负责，
-        // 避免同时弹出两个界面或把 MainActivity 带到前台。
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val resultIntent = Intent()
-            PendingIntentHandler.setCreateCredentialException(
-                intent = resultIntent,
-                exception = CreateCredentialCancellationException(),
-            )
-            setResult(Activity.RESULT_OK, resultIntent)
+        val passwordRequest = createRequest.createPasswordCredentialRequest ?: return false
+        // 切换系统保存提示里选中的账号（与 CredentialProviderViewModel 原逻辑一致）
+        viewModel.switchAccountIfNeeded(createRequest.userId)
+        val uri = createRequest.providerRequest.callingRequest.origin?.toString()
+            ?.takeIf { it.isNotBlank() }
+            ?: createRequest.callingAppInfo.packageName.toAndroidAppUriString()
+        val saveIntent = Intent(this, AutofillSaveUnlockActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            putExtra(EXTRA_CREDENTIAL_MANAGER_MODE, true)
+            putExtra(EXTRA_CREDENTIAL_USERNAME, passwordRequest.id)
+            putExtra(EXTRA_CREDENTIAL_PASSWORD, passwordRequest.password)
+            putExtra(EXTRA_CREDENTIAL_URI, uri)
         }
-        finish()
+        saveUnlockLauncher.launch(saveIntent)
+        return true
+    }
+
+    /**
+     * Handles the "unlock" authentication action returned by
+     * [com.x8bit.bitwarden.data.credentials.processor.CredentialProviderProcessorImpl] when the
+     * vault is locked. Shows the standalone unlock dialog instead of opening MainActivity.
+     */
+    private fun handleUnlockAccountIfNeeded(intent: Intent): Boolean {
+        if (intent.action != UNLOCK_ACCOUNT_ACTION) return false
+        intent.getStringExtra(EXTRA_KEY_USER_ID)?.let { userId ->
+            viewModel.switchAccountIfNeeded(userId)
+        }
+        val unlockIntent = Intent(this, AutofillSaveUnlockActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            putExtra(EXTRA_UNLOCK_ONLY_MODE, true)
+        }
+        unlockOnlyLauncher.launch(unlockIntent)
         return true
     }
 }

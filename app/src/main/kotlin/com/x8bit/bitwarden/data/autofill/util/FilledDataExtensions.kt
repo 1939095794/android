@@ -31,16 +31,21 @@ val FilledData.fillableAutofillIds: List<AutofillId>
 fun FilledData.buildVaultItemDataset(
     autofillAppInfo: AutofillAppInfo,
 ): Dataset {
-    val intent = createAutofillSelectionIntent(
-        context = autofillAppInfo.context,
-        framework = AutofillSelectionData.Framework.AUTOFILL,
-        type = when (this.originalPartition) {
-            is AutofillPartition.Card -> AutofillSelectionData.Type.CARD
-            is AutofillPartition.Login -> AutofillSelectionData.Type.LOGIN
-            is AutofillPartition.Identity -> AutofillSelectionData.Type.IDENTITY
-        },
-        uri = this.uri,
-    )
+    // 锁定时点击「Bitwarden 密码库已锁定」建议：浮出独立解锁小窗，不跳转 MainActivity。
+    val intent = if (this.isVaultLocked) {
+        createAutofillUnlockOnlyIntent(context = autofillAppInfo.context)
+    } else {
+        createAutofillSelectionIntent(
+            context = autofillAppInfo.context,
+            framework = AutofillSelectionData.Framework.AUTOFILL,
+            type = when (this.originalPartition) {
+                is AutofillPartition.Card -> AutofillSelectionData.Type.CARD
+                is AutofillPartition.Login -> AutofillSelectionData.Type.LOGIN
+                is AutofillPartition.Identity -> AutofillSelectionData.Type.IDENTITY
+            },
+            uri = this.uri,
+        )
+    }
 
     val pendingIntent = PendingIntent
         .getActivity(
