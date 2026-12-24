@@ -150,6 +150,7 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
                     onUnlockWithMasterPassword = ::unlockWithMasterPassword,
                     onUnlockWithBiometrics = ::unlockWithBiometrics,
                     onCancel = { deliverCancelAndFinish() },
+                    unlockOnly = unlockOnlyMode,
                 )
             }
         }
@@ -305,6 +306,7 @@ private fun UnlockSaveDialog(
     onUnlockWithMasterPassword: () -> Unit,
     onUnlockWithBiometrics: () -> Unit,
     onCancel: () -> Unit,
+    unlockOnly: Boolean = false,
 ) {
     Box(
         modifier = Modifier
@@ -321,11 +323,11 @@ private fun UnlockSaveDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    text = "保存到 Bitwarden",
+                    text = if (unlockOnly) "解锁 Bitwarden" else "保存到 Bitwarden",
                     style = MaterialTheme.typography.headlineSmall,
                 )
                 Text(
-                    text = "密码库已锁定，请先解锁以保存此账号。",
+                    text = if (unlockOnly) "密码库已锁定，请先解锁以继续自动填充。" else "密码库已锁定，请先解锁以保存此账号。",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 OutlinedTextField(
@@ -357,7 +359,14 @@ private fun UnlockSaveDialog(
                     enabled = !busyState.value && passwordState.value.isNotEmpty(),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(if (busyState.value) "正在解锁并保存…" else "解锁并保存")
+                    Text(
+                        when {
+                            busyState.value && unlockOnly -> "正在解锁…"
+                            busyState.value -> "正在解锁并保存…"
+                            unlockOnly -> "解锁"
+                            else -> "解锁并保存"
+                        },
+                    )
                 }
                 if (canUseBiometrics) {
                     OutlinedButton(
