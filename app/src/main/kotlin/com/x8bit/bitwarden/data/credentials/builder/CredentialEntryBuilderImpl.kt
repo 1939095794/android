@@ -51,6 +51,36 @@ class CredentialEntryBuilderImpl(
                 )
         }
 
+    override fun buildLockedPublicKeyEntries(
+        userId: String,
+        accountName: CharSequence,
+        beginGetPublicKeyCredentialOptions: List<BeginGetPublicKeyCredentialOption>,
+    ): List<PublicKeyCredentialEntry> {
+        val option = beginGetPublicKeyCredentialOptions.firstOrNull() ?: return emptyList()
+        val username = accountName
+            .toString()
+            .takeIf { it.isNotBlank() }
+            ?: DEFAULT_LOCKED_ACCOUNT_NAME
+        return listOf(
+            PublicKeyCredentialEntry
+                .Builder(
+                    context = context,
+                    username = username,
+                    pendingIntent = pendingIntentManager.createFido2UnlockPendingIntent(
+                        userId = userId,
+                    ),
+                    beginGetPublicKeyCredentialOption = option,
+                )
+                .setDisplayName(LOCKED_ENTRY_DISPLAY_NAME)
+                .setIcon(passkeyIcon)
+                // Never let the system auto-submit a locked entry: the user must unlock first.
+                .setAutoSelectAllowed(false)
+                // No BiometricPromptData here: HyperOS is incompatible with it, and the
+                // standalone dialog triggers its own biometric prompt after launch.
+                .build(),
+        )
+    }
+
     override fun buildPasswordCredentialEntries(
         userId: String,
         cipherListViews: List<CipherListView>,
@@ -143,4 +173,9 @@ class CredentialEntryBuilderImpl(
             },
         )
         .toIcon(context)
+
+    private companion object {
+        const val LOCKED_ENTRY_DISPLAY_NAME: String = "解锁 Bitwarden"
+        const val DEFAULT_LOCKED_ACCOUNT_NAME: String = "Bitwarden"
+    }
 }

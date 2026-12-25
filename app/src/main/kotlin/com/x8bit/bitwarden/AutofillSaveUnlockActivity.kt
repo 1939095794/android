@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CreatePasswordResponse
 import androidx.credentials.exceptions.CreateCredentialCancellationException
 import androidx.credentials.exceptions.CreateCredentialUnknownException
+import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.provider.BeginGetCredentialRequest
 import androidx.credentials.provider.BeginGetCredentialResponse
 import androidx.credentials.provider.PendingIntentHandler
@@ -450,10 +451,18 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
             resultDelivered = true
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 val resultIntent = Intent()
-                PendingIntentHandler.setCreateCredentialException(
-                    intent = resultIntent,
-                    exception = CreateCredentialCancellationException(),
-                )
+                if (passkeyAssertionMode || passkeyUnlockAssertionMode) {
+                    // Passkey get/assertion flows must report a get-credential exception.
+                    PendingIntentHandler.setGetCredentialException(
+                        intent = resultIntent,
+                        exception = GetCredentialCancellationException(),
+                    )
+                } else {
+                    PendingIntentHandler.setCreateCredentialException(
+                        intent = resultIntent,
+                        exception = CreateCredentialCancellationException(),
+                    )
+                }
                 setResult(Activity.RESULT_OK, resultIntent)
             }
         }

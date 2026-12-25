@@ -55,6 +55,7 @@ object CredentialProviderModule {
         bitwardenCredentialManager: BitwardenCredentialManager,
         dispatcherManager: DispatcherManager,
         pendingIntentManager: CredentialManagerPendingIntentManager,
+        credentialEntryBuilder: CredentialEntryBuilder,
         clock: Clock,
     ): CredentialProviderProcessor =
         CredentialProviderProcessorImpl(
@@ -62,6 +63,7 @@ object CredentialProviderModule {
             authRepository = authRepository,
             bitwardenCredentialManager = bitwardenCredentialManager,
             pendingIntentManager = pendingIntentManager,
+            credentialEntryBuilder = credentialEntryBuilder,
             clock = clock,
             dispatcherManager = dispatcherManager,
         )

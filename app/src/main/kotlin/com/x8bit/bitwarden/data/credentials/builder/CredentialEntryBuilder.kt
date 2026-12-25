@@ -23,6 +23,16 @@ interface CredentialEntryBuilder {
     ): List<PublicKeyCredentialEntry>
 
     /**
+     * Build a passkey entry shown while the vault is locked. Tapping it opens the standalone
+     * unlock dialog, which completes the assertion after the vault is unlocked.
+     */
+    fun buildLockedPublicKeyEntries(
+        userId: String,
+        accountName: CharSequence,
+        beginGetPublicKeyCredentialOptions: List<BeginGetPublicKeyCredentialOption>,
+    ): List<PublicKeyCredentialEntry>
+
+    /**
      * Build password credential entries from the given cipher views and options.
      */
     fun buildPasswordCredentialEntries(

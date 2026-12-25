@@ -22,6 +22,7 @@ import androidx.credentials.provider.BeginCreateCredentialResponse
 import androidx.credentials.provider.BeginCreatePasswordCredentialRequest
 import androidx.credentials.provider.BeginCreatePublicKeyCredentialRequest
 import androidx.credentials.provider.BeginGetCredentialRequest
+import androidx.credentials.provider.BeginGetPublicKeyCredentialOption
 import androidx.credentials.provider.BeginGetCredentialResponse
 import androidx.credentials.provider.BiometricPromptData
 import androidx.credentials.provider.CreateEntry
@@ -31,6 +32,7 @@ import com.bitwarden.core.util.isBuildVersionAtLeast
 import com.bitwarden.ui.platform.resource.BitwardenString
 import com.x8bit.bitwarden.data.auth.repository.AuthRepository
 import com.x8bit.bitwarden.data.auth.repository.model.UserState
+import com.x8bit.bitwarden.data.credentials.builder.CredentialEntryBuilder
 import com.x8bit.bitwarden.data.credentials.manager.BitwardenCredentialManager
 import com.x8bit.bitwarden.data.credentials.manager.CredentialManagerPendingIntentManager
 import com.x8bit.bitwarden.data.credentials.model.GetCredentialsRequest
@@ -51,6 +53,7 @@ class CredentialProviderProcessorImpl(
     private val authRepository: AuthRepository,
     private val bitwardenCredentialManager: BitwardenCredentialManager,
     private val pendingIntentManager: CredentialManagerPendingIntentManager,
+    private val credentialEntryBuilder: CredentialEntryBuilder,
     private val clock: Clock,
     dispatcherManager: DispatcherManager,
 ) : CredentialProviderProcessor {
@@ -101,8 +104,31 @@ class CredentialProviderProcessorImpl(
             return
         }
 
-        // Return an unlock action if the current account is locked.
+        // When locked, present ordinary credential entries instead of relying solely on an
+        // AuthenticationAction. Some system selectors (observed on Xiaomi HyperOS / Android 17)
+        // never surface a provider whose response has no entries, leaving the user with no UI at
+        // all. A normal passkey entry makes the selector appear; tapping it opens the standalone
+        // unlock dialog, which completes the assertion after unlocking.
         if (!userState.activeAccount.isVaultUnlocked) {
+            val publicKeyOptions = request.beginGetCredentialOptions
+                .filterIsInstance<BeginGetPublicKeyCredentialOption>()
+            if (publicKeyOptions.isNotEmpty()) {
+                val unlockEntries = userState.accounts.flatMap { account ->
+                    credentialEntryBuilder.buildLockedPublicKeyEntries(
+                        userId = account.userId,
+                        accountName = account.name?.takeIf { it.isNotBlank() } ?: account.email,
+                        beginGetPublicKeyCredentialOptions = publicKeyOptions,
+                    )
+                }
+                if (unlockEntries.isNotEmpty()) {
+                    Timber.d("Vault is locked. Returning ${unlockEntries.size} unlock credential entries.")
+                    callback.onResult(
+                        BeginGetCredentialResponse(credentialEntries = unlockEntries),
+                    )
+                    return
+                }
+            }
+            // Fallback for non-public-key requests: keep the upstream unlock action behavior.
             Timber.d("Vault is locked. Requesting unlock.")
             val authenticationAction = AuthenticationAction(
                 title = context.getString(BitwardenString.unlock),

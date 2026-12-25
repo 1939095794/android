@@ -30,6 +30,7 @@ import com.x8bit.bitwarden.data.auth.datasource.disk.model.OnboardingStatus
 import com.x8bit.bitwarden.data.auth.repository.AuthRepository
 import com.x8bit.bitwarden.data.auth.repository.model.UserState
 import com.x8bit.bitwarden.data.auth.repository.model.VaultUnlockType
+import com.x8bit.bitwarden.data.credentials.builder.CredentialEntryBuilder
 import com.x8bit.bitwarden.data.credentials.manager.BitwardenCredentialManager
 import com.x8bit.bitwarden.data.credentials.manager.CredentialManagerPendingIntentManager
 import com.x8bit.bitwarden.data.platform.manager.model.FirstTimeState
@@ -69,6 +70,7 @@ class CredentialProviderProcessorTest {
         coEvery { getCredentialEntries(any()) } returns credentialEntries.asSuccess()
     }
     private val pendingIntentManager: CredentialManagerPendingIntentManager = mockk()
+    private val credentialEntryBuilder: CredentialEntryBuilder = mockk()
     private val dispatcherManager: DispatcherManager = FakeDispatcherManager()
     private val cancellationSignal: CancellationSignal = mockk()
 
@@ -81,6 +83,7 @@ class CredentialProviderProcessorTest {
             authRepository = authRepository,
             bitwardenCredentialManager = bitwardenCredentialManager,
             pendingIntentManager = pendingIntentManager,
+            credentialEntryBuilder = credentialEntryBuilder,
             clock = clock,
             dispatcherManager = dispatcherManager,
         )

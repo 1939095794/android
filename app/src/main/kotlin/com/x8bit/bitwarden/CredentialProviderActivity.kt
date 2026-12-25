@@ -148,6 +148,7 @@ class CredentialProviderActivity : ComponentActivity() {
         intent.getStringExtra(EXTRA_KEY_USER_ID)?.let { viewModel.switchAccountIfNeeded(it) }
         val passkeyIntent = Intent(this, AutofillSaveUnlockActivity::class.java).apply {
             putExtras(intent)
+            putExtra(EXTRA_CREDENTIAL_MANAGER_MODE, true)
             putExtra(EXTRA_UNLOCK_ONLY_MODE, true)
             putExtra(EXTRA_PASSKEY_ASSERTION_MODE, true)
         }
@@ -205,6 +206,7 @@ class CredentialProviderActivity : ComponentActivity() {
         intent.getStringExtra(EXTRA_KEY_USER_ID)?.let { userId ->
             viewModel.switchAccountIfNeeded(userId)
         }
+        Timber.d("Unlock account action for passkey: userId=${intent.getStringExtra(EXTRA_KEY_USER_ID)}")
         val unlockIntent = Intent(this, AutofillSaveUnlockActivity::class.java).apply {
             // No NEW_TASK: the child must stay in this Activity's task; otherwise the
             // ActivityResult callback returns immediately and our BeginGetCredentialResponse
@@ -212,6 +214,7 @@ class CredentialProviderActivity : ComponentActivity() {
             // 系统把原始 BeginGetCredentialRequest 等 extras 注入到 AuthenticationAction 的
             // PendingIntent 中；解锁小窗需要它来构建解锁后的 BeginGetCredentialResponse。
             putExtras(intent)
+            putExtra(EXTRA_CREDENTIAL_MANAGER_MODE, true)
             putExtra(EXTRA_UNLOCK_ONLY_MODE, true)
             // 锁库态网页通行密钥：解锁后直接进入独立断言小窗，避免只回传条目列表
             // 导致网页 2FA 报「安全密钥验证未完成」。
