@@ -15,7 +15,7 @@ import androidx.credentials.provider.PendingIntentHandler
 import androidx.credentials.provider.ProviderCreateCredentialRequest
 import androidx.credentials.provider.ProviderGetCredentialRequest
 import com.bitwarden.core.data.manager.dispatcher.DispatcherManager
-import com.bitwarden.fido.Fido2CredentialAutofillView
+import com.bitwarden.vault.CipherListView
 import com.bitwarden.vault.CipherListViewType
 import com.bitwarden.vault.CipherRepromptType
 import com.bitwarden.core.data.repository.model.DataState
@@ -40,9 +40,9 @@ import com.x8bit.bitwarden.data.vault.manager.model.GetCipherResult
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.data.vault.repository.model.CreateCipherResult
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import timber.log.Timber
-import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.withTimeoutOrNull
 import java.nio.ByteBuffer
 import java.time.Clock
@@ -188,9 +188,13 @@ class PasskeyStandaloneCompletionManager @Inject constructor(
                     )
                 }
             val callingAppInfo = systemRequest?.callingAppInfo ?: beginRequest?.callingAppInfo
-            // Locked-vault AuthenticationAction path: no cipherId in the intent, so find the
-            // matching passkey cipher from the decrypted list using allowCredentials / rpId.
-            val cipherId = explicitCipherId ?: option?.let { findMatchingCipherId(userId, it) }
+            Timber.d(
+                "Passkey assertion: optionPresent=${option != null}, " +
+                    "callingAppInfoPresent=${callingAppInfo != null}",
+            )
+            // Locked-vault unlock path: no cipherId in the intent, so find the matching passkey
+            // cipher from the decrypted list using allowCredentials / rpId.
+            val cipherId = explicitCipherId ?: option?.let { findMatchingCipherId(it) }
             Timber.d("Passkey assertion: matched cipherId=$cipherId")
             val cipherView = cipherId?.let {
                 (vaultRepository.getCipher(cipherId = it) as? GetCipherResult.Success)?.cipherView
@@ -291,61 +295,75 @@ class PasskeyStandaloneCompletionManager @Inject constructor(
     /**
      * Finds the cipher holding the passkey requested by [option] after the vault is decrypted.
      * Mirrors BitwardenCredentialManagerImpl: match allowCredentials ids first, then rpId.
+     *
+     * The decrypted list is read directly from the [DataState.Loaded] value returned by
+     * [VaultRepository.decryptCipherListResultStateFlow]. Do not read it from
+     * [VaultRepository.vaultDataStateFlow] without collecting: that flow is a WhileSubscribed
+     * StateFlow and its value stays stale (Loading) when nothing is subscribed (e.g. when the
+     * compact unlock sheet is the only UI).
      */
     private suspend fun findMatchingCipherId(
-        userId: String,
         option: GetPublicKeyCredentialOption,
     ): String? {
-        withTimeoutOrNull(WAIT_FOR_DECRYPT_TIMEOUT_MS) {
-            vaultRepository.decryptCipherListResultStateFlow.firstOrNull { it is DataState.Loaded }
+        val loadedState = withTimeoutOrNull(WAIT_FOR_DECRYPT_TIMEOUT_MS) {
+            vaultRepository.decryptCipherListResultStateFlow.first { it is DataState.Loaded }
         }
-        val cipherListViews = vaultRepository.vaultDataStateFlow.value.data?.decryptCipherListResult?.successes
-            ?.filter { it.isActiveWithFido2Credentials }
-            .orEmpty()
+        val cipherListViews = loadedState?.data?.successes.orEmpty()
+        Timber.d("Passkey match: decryptState=${loadedState?.javaClass?.simpleName}, ciphers=${cipherListViews.size}")
+        if (cipherListViews.isEmpty()) return null
         val relyingPartyIds = setOfNotNull(relyingPartyParser.parse(option)?.lowercase())
-        val views = cipherListViews.flatMap { cipherListView ->
-            cipherListView.login?.fido2Credentials.orEmpty()
-                .filter { cred -> relyingPartyIds.isEmpty() || cred.rpId.lowercase() in relyingPartyIds }
-                .mapNotNull { cred ->
-                    val credId = cred.credentialId.toGuidBytesOrNull() ?: return@mapNotNull null
-                    Fido2CredentialAutofillView(
-                        credentialId = credId,
-                        cipherId = cipherListView.id.orEmpty(),
-                        rpId = cred.rpId,
-                        userNameForUi = cred.userName.orEmpty(),
-                        userHandle = cred.userHandle?.toGuidBytesOrNull() ?: byteArrayOf(),
-                        hasCounter = cred.counter.toIntOrNull().orZero() > 0,
-                    )
-                }
-        }
         val allowedIds = runCatching {
             json.parseToJsonElement(option.requestJson).jsonObject["allowCredentials"]?.jsonArray
                 ?.mapNotNull { it.jsonObject["id"]?.jsonPrimitive?.content }
         }.getOrDefault(emptyList()).orEmpty()
-        val filtered = if (allowedIds.isEmpty()) views else views.filter { view ->
-            allowedIds.any { id -> id.toBase64UrlBytesOrNull()?.contentEquals(view.credentialId) == true }
-        }
-        return filtered.firstOrNull()?.cipherId?.takeIf { it.isNotEmpty() }
-    }
-
-    private fun String.toGuidBytesOrNull(): ByteArray? = if (startsWith("b64.")) {
-        runCatching { Base64.getUrlDecoder().decode(removePrefix("b64.")) }.getOrNull()
-    } else {
-        runCatching {
-            UUID.fromString(this).let { uuid ->
-                ByteBuffer.allocate(16).putLong(uuid.mostSignificantBits).putLong(uuid.leastSignificantBits).array()
-            }
-        }.getOrNull()
-    }
-
-    private fun String.toBase64UrlBytesOrNull(): ByteArray? = runCatching {
-        val decoder = if (contains('-') || contains('_')) Base64.getUrlDecoder() else Base64.getDecoder()
-        decoder.decode(this)
-    }.getOrNull()
-
-    private fun Int?.orZero(): Int = this ?: 0
-
-    private companion object {
-        const val WAIT_FOR_DECRYPT_TIMEOUT_MS = 5_000L
+        return selectMatchingCipherId(
+            cipherListViews = cipherListViews,
+            relyingPartyIds = relyingPartyIds,
+            allowedCredentialIds = allowedIds,
+        )
     }
 }
+
+/**
+ * Returns the id of the first active cipher holding a passkey that matches [relyingPartyIds]
+ * and [allowedCredentialIds] (when the latter is non-empty).
+ * Mirror of BitwardenCredentialManagerImpl's unlocked matching so that the locked-vault unlock
+ * path selects the same passkey the system selector would have shown.
+ */
+internal fun selectMatchingCipherId(
+    cipherListViews: List<CipherListView>,
+    relyingPartyIds: Set<String>,
+    allowedCredentialIds: List<String>,
+): String? {
+    val allowedIdBytes = allowedCredentialIds.takeIf { it.isNotEmpty() }
+        ?.mapNotNull { it.toBase64UrlBytesOrNull() }
+    val matchingCipherIds = cipherListViews
+        .filter { it.isActiveWithFido2Credentials }
+        .flatMap { cipherListView ->
+            cipherListView.login?.fido2Credentials.orEmpty()
+                .filter { cred -> relyingPartyIds.isEmpty() || cred.rpId.lowercase() in relyingPartyIds }
+                .filter { cred ->
+                    val credId = cred.credentialId.toGuidBytesOrNull() ?: return@filter false
+                    allowedIdBytes == null || allowedIdBytes.any { it.contentEquals(credId) }
+                }
+                .map { cipherListView.id.orEmpty() }
+        }
+    return matchingCipherIds.firstOrNull { it.isNotEmpty() }
+}
+
+private fun String.toGuidBytesOrNull(): ByteArray? = if (startsWith("b64.")) {
+    runCatching { Base64.getUrlDecoder().decode(removePrefix("b64.")) }.getOrNull()
+} else {
+    runCatching {
+        UUID.fromString(this).let { uuid ->
+            ByteBuffer.allocate(16).putLong(uuid.mostSignificantBits).putLong(uuid.leastSignificantBits).array()
+        }
+    }.getOrNull()
+}
+
+private fun String.toBase64UrlBytesOrNull(): ByteArray? = runCatching {
+    val decoder = if (contains('-') || contains('_')) Base64.getUrlDecoder() else Base64.getDecoder()
+    decoder.decode(this)
+}.getOrNull()
+
+private const val WAIT_FOR_DECRYPT_TIMEOUT_MS: Long = 10_000L

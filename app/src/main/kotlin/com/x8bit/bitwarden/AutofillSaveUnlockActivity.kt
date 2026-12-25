@@ -398,10 +398,13 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
     private fun completePasskeyCreation() {
         busyState.value = true
         passkeyStandaloneCompletionManager.completePasskeyCreation(intent) { code, data ->
-            busyState.value = false
-            resultDelivered = true
-            setResult(code, data)
-            finish()
+            runOnUiThread {
+                if (resultDelivered) return@runOnUiThread
+                resultDelivered = true
+                busyState.value = false
+                setResult(code, data)
+                finish()
+            }
         }
     }
 
@@ -409,10 +412,13 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
     private fun completePasskeyAssertion() {
         busyState.value = true
         passkeyStandaloneCompletionManager.completePasskeyAssertion(intent) { code, data ->
-            busyState.value = false
-            resultDelivered = true
-            setResult(code, data)
-            finish()
+            runOnUiThread {
+                if (resultDelivered) return@runOnUiThread
+                resultDelivered = true
+                busyState.value = false
+                setResult(code, data)
+                finish()
+            }
         }
     }
 
