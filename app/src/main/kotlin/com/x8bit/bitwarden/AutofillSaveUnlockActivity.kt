@@ -47,7 +47,6 @@ import androidx.credentials.exceptions.CreateCredentialCancellationException
 import androidx.credentials.exceptions.CreateCredentialUnknownException
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.provider.BeginGetCredentialRequest
-import androidx.credentials.provider.CallingAppInfo
 import androidx.credentials.provider.BeginGetCredentialResponse
 import androidx.credentials.provider.PendingIntentHandler
 import androidx.lifecycle.lifecycleScope
@@ -123,7 +122,6 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
     private val usePasswordInputState = mutableStateOf(false)
     private val createCandidatesState = mutableStateOf<List<CipherListView>>(emptyList())
     private val createEntryNameState = mutableStateOf("")
-    private val createCallInfoState = mutableStateOf<Pair<CallingAppInfo, Intent>?>(null)
     private var createSelectionCallback: ((CipherListView?) -> Unit)? = null
 
     /** 是否已经自动弹出过指纹验证，避免重复触发。 */
@@ -698,6 +696,10 @@ private fun PasskeyCipherPickerDialog(
                             cipher.login?.username?.takeIf { it.isNotBlank() }?.let { username ->
                                 Text(username, style = MaterialTheme.typography.bodySmall)
                             }
+                            cipher.login?.uris?.firstOrNull()?.uri?.takeIf { it.isNotBlank() }
+                                ?.let { uri ->
+                                    Text(uri, style = MaterialTheme.typography.bodySmall)
+                                }
                         }
                     }
                 }

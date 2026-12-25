@@ -33,6 +33,7 @@ import com.bitwarden.vault.LoginUriView
 import com.bitwarden.vault.LoginView
 import com.x8bit.bitwarden.data.auth.repository.AuthRepository
 import com.x8bit.bitwarden.data.platform.util.getAppOrigin
+import com.x8bit.bitwarden.data.platform.util.toUriOrNull
 import com.x8bit.bitwarden.data.credentials.model.Fido2CredentialAssertionResult
 import com.x8bit.bitwarden.data.credentials.model.ValidateOriginResult
 import com.x8bit.bitwarden.data.credentials.parser.RelyingPartyParser
@@ -105,11 +106,15 @@ class PasskeyStandaloneCompletionManager @Inject constructor(
             // Match upstream CreateCredentialRequestExtensions: prefer the RP name and origin,
             // then fall back to androidapp://<package> (never a raw apk-key-hash string).
             val appUri = callingAppInfo.packageName.toAndroidAppUriString()
-            val rpUri = createRequest.origin?.takeIf { it.isNotBlank() } ?: appUri
+            val rpUri = createRequest.origin
+                ?.toUriOrNull()
+                ?.toString()
+                ?.takeUnless { it.startsWith("android:apk-key-hash:") }
+                ?: appUri
             val entryName = attestationOptions?.relyingParty?.name?.takeIf { it.isNotBlank() }
                 ?: callingAppInfo.packageName
             val username = attestationOptions?.user?.name?.takeIf { it.isNotBlank() }
-            val candidates = findMatchingCiphersForCreation(userId, appUri, rpUri)
+            val candidates = findMatchingCiphersForCreation(appUri, rpUri)
             Timber.d(
                 "Passkey creation: callingApp=" + callingAppInfo.packageName + ", " +
                     "rpUri=" + rpUri + ", entryName=" + entryName + ", " +
@@ -121,10 +126,10 @@ class PasskeyStandaloneCompletionManager @Inject constructor(
                         val cipherView = selected?.let {
                             (vaultRepository.getCipher(cipherId = it.id.orEmpty()) as? GetCipherResult.Success)?.cipherView
                         } ?: buildNewPasskeyCipherView(
-                        name = entryName,
-                        uri = rpUri,
-                        username = username,
-                    )
+                            name = entryName,
+                            uri = rpUri,
+                            username = username,
+                        )
                         registerPasskey(
                             userId = userId,
                             callingAppInfo = callingAppInfo,
@@ -203,7 +208,6 @@ class PasskeyStandaloneCompletionManager @Inject constructor(
     }
 
     private suspend fun findMatchingCiphersForCreation(
-        userId: String,
         appUri: String,
         rpUri: String,
     ): List<CipherListView> {
@@ -213,7 +217,17 @@ class PasskeyStandaloneCompletionManager @Inject constructor(
         val ciphers = loadedState?.data?.successes.orEmpty()
             .filter { it.login != null && it.id != null }
         val matched = cipherMatchingManager.filterCiphersForMatches(ciphers, appUri)
-            .ifEmpty { cipherMatchingManager.filterCiphersForMatches(ciphers, rpUri) }
+            .plus(cipherMatchingManager.filterCiphersForMatches(ciphers, rpUri))
+            .plus(
+                ciphers.filter { cipher ->
+                    cipher.login?.uris.orEmpty().any { uri ->
+                        val value = uri.uri.orEmpty()
+                        value.equals(appUri, ignoreCase = true) ||
+                            value.equals(rpUri, ignoreCase = true)
+                    }
+                },
+            )
+            .distinctBy { it.id }
         Timber.d("Passkey creation candidates: appUri=$appUri, rpUri=$rpUri, count=${matched.size}")
         return matched
     }
