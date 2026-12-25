@@ -16,6 +16,7 @@ import com.bitwarden.ui.platform.util.validate
 import com.x8bit.bitwarden.data.credentials.BitwardenCredentialProviderService
 import com.x8bit.bitwarden.data.credentials.manager.EXTRA_KEY_USER_ID
 import com.x8bit.bitwarden.data.credentials.manager.UNLOCK_ACCOUNT_ACTION
+import com.x8bit.bitwarden.EXTRA_PASSKEY_UNLOCK_ASSERTION_MODE
 import com.x8bit.bitwarden.data.credentials.util.getCreateCredentialRequestOrNull
 import dagger.hilt.android.AndroidEntryPoint
 import timber.log.Timber
@@ -212,6 +213,9 @@ class CredentialProviderActivity : ComponentActivity() {
             // PendingIntent 中；解锁小窗需要它来构建解锁后的 BeginGetCredentialResponse。
             putExtras(intent)
             putExtra(EXTRA_UNLOCK_ONLY_MODE, true)
+            // 锁库态网页通行密钥：解锁后直接进入独立断言小窗，避免只回传条目列表
+            // 导致网页 2FA 报「安全密钥验证未完成」。
+            putExtra(EXTRA_PASSKEY_UNLOCK_ASSERTION_MODE, true)
         }
         unlockOnlyLauncher.launch(unlockIntent)
         return true

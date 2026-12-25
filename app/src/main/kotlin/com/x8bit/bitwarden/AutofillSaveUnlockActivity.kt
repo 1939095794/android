@@ -128,6 +128,8 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
         get() = intent.getBooleanExtra(EXTRA_PASSKEY_CREATION_MODE, false)
     private val passkeyAssertionMode: Boolean
         get() = intent.getBooleanExtra(EXTRA_PASSKEY_ASSERTION_MODE, false)
+    private val passkeyUnlockAssertionMode: Boolean
+        get() = intent.getBooleanExtra(EXTRA_PASSKEY_UNLOCK_ASSERTION_MODE, false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -143,6 +145,11 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
                 return
             }
         } else if (passkeyAssertionMode) {
+            if (alreadyUnlocked) {
+                completePasskeyAssertion()
+                return
+            }
+        } else if (passkeyUnlockAssertionMode) {
             if (alreadyUnlocked) {
                 completePasskeyAssertion()
                 return
@@ -275,7 +282,7 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
         if (result is VaultUnlockResult.Success) {
             when {
                 passkeyCreationMode -> completePasskeyCreation()
-                passkeyAssertionMode -> completePasskeyAssertion()
+                passkeyAssertionMode || passkeyUnlockAssertionMode -> completePasskeyAssertion()
                 unlockOnlyMode -> completeAutofillAfterUnlock()
                 else -> saveAfterUnlock()
             }
@@ -483,6 +490,7 @@ const val EXTRA_CREDENTIAL_URI: String = "credential_manager_uri"
 const val EXTRA_UNLOCK_ONLY_MODE: String = "unlock_only_mode"
 const val EXTRA_PASSKEY_CREATION_MODE: String = "passkey_creation_mode"
 const val EXTRA_PASSKEY_ASSERTION_MODE: String = "passkey_assertion_mode"
+const val EXTRA_PASSKEY_UNLOCK_ASSERTION_MODE: String = "passkey_unlock_assertion_mode"
 
 private const val WAIT_FOR_DECRYPT_TIMEOUT_MS: Long = 5_000L
 
