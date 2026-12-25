@@ -59,6 +59,7 @@ import com.x8bit.bitwarden.data.credentials.model.GetCredentialsRequest
 import com.x8bit.bitwarden.data.vault.manager.VaultLockManager
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.data.vault.repository.model.VaultUnlockResult
+import com.x8bit.bitwarden.data.credentials.manager.PasskeyStandaloneCompletionManager
 import dagger.hilt.android.AndroidEntryPoint
 import timber.log.Timber
 import kotlinx.coroutines.CoroutineScope
@@ -97,6 +98,9 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
     @Inject
     lateinit var bitwardenCredentialManager: BitwardenCredentialManager
 
+    @Inject
+    lateinit var passkeyStandaloneCompletionManager: PasskeyStandaloneCompletionManager
+
     private var saveItem: com.x8bit.bitwarden.data.autofill.model.AutofillSaveItem? = null
     private var canUseBiometrics: Boolean = false
 
@@ -119,6 +123,12 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
     /** 是否已经把结果通过 setResult 回传（防止重复）。 */
     private var resultDelivered: Boolean = false
 
+    /** 通行密钥创建/断言由独立小窗完成，绝不弹 MainActivity。 */
+    private val passkeyCreationMode: Boolean
+        get() = intent.getBooleanExtra(EXTRA_PASSKEY_CREATION_MODE, false)
+    private val passkeyAssertionMode: Boolean
+        get() = intent.getBooleanExtra(EXTRA_PASSKEY_ASSERTION_MODE, false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         credentialManagerMode = intent.getBooleanExtra(EXTRA_CREDENTIAL_MANAGER_MODE, false)
@@ -127,7 +137,17 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this) { deliverCancelAndFinish() }
         val unlockedUserId = authRepository.userStateFlow.value?.activeUserId
         val alreadyUnlocked = unlockedUserId != null && vaultLockManager.isVaultUnlocked(unlockedUserId)
-        if (unlockOnlyMode) {
+        if (passkeyCreationMode) {
+            if (alreadyUnlocked) {
+                completePasskeyCreation()
+                return
+            }
+        } else if (passkeyAssertionMode) {
+            if (alreadyUnlocked) {
+                completePasskeyAssertion()
+                return
+            }
+        } else if (unlockOnlyMode) {
             // 自动填充「解锁」建议：已解锁时直接继续完成填充，不弹窗、不保存任何东西。
             if (alreadyUnlocked) {
                 completeAutofillAfterUnlock()
@@ -253,10 +273,11 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
 
     private fun handleUnlockResult(result: VaultUnlockResult) {
         if (result is VaultUnlockResult.Success) {
-            if (unlockOnlyMode) {
-                completeAutofillAfterUnlock()
-            } else {
-                saveAfterUnlock()
+            when {
+                passkeyCreationMode -> completePasskeyCreation()
+                passkeyAssertionMode -> completePasskeyAssertion()
+                unlockOnlyMode -> completeAutofillAfterUnlock()
+                else -> saveAfterUnlock()
             }
         } else {
             busyState.value = false
@@ -365,6 +386,28 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
         }
     }
 
+    /** 通行密钥创建：解锁完成后直接回传 CreatePublicKeyCredentialResponse，不启动 MainActivity。 */
+    private fun completePasskeyCreation() {
+        busyState.value = true
+        passkeyStandaloneCompletionManager.completePasskeyCreation(intent) { code, data ->
+            busyState.value = false
+            resultDelivered = true
+            setResult(code, data)
+            finish()
+        }
+    }
+
+    /** 通行密钥断言：解锁完成后直接回传 GetCredentialResponse，不启动 MainActivity。 */
+    private fun completePasskeyAssertion() {
+        busyState.value = true
+        passkeyStandaloneCompletionManager.completePasskeyAssertion(intent) { code, data ->
+            busyState.value = false
+            resultDelivered = true
+            setResult(code, data)
+            finish()
+        }
+    }
+
     private fun saveAfterUnlock() {
         val item = saveItem ?: run {
             busyState.value = false
@@ -438,6 +481,8 @@ const val EXTRA_CREDENTIAL_USERNAME: String = "credential_manager_username"
 const val EXTRA_CREDENTIAL_PASSWORD: String = "credential_manager_password"
 const val EXTRA_CREDENTIAL_URI: String = "credential_manager_uri"
 const val EXTRA_UNLOCK_ONLY_MODE: String = "unlock_only_mode"
+const val EXTRA_PASSKEY_CREATION_MODE: String = "passkey_creation_mode"
+const val EXTRA_PASSKEY_ASSERTION_MODE: String = "passkey_assertion_mode"
 
 private const val WAIT_FOR_DECRYPT_TIMEOUT_MS: Long = 5_000L
 

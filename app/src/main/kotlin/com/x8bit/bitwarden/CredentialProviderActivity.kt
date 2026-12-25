@@ -19,6 +19,7 @@ import com.x8bit.bitwarden.data.credentials.manager.UNLOCK_ACCOUNT_ACTION
 import com.x8bit.bitwarden.data.credentials.util.getCreateCredentialRequestOrNull
 import dagger.hilt.android.AndroidEntryPoint
 import timber.log.Timber
+import androidx.credentials.exceptions.GetCredentialCancellationException
 
 /**
  * Transparent trampoline activity for handling credential provider operations.
@@ -117,7 +118,41 @@ class CredentialProviderActivity : ComponentActivity() {
     }
 
     private fun handleStandaloneIfNeeded(intent: Intent): Boolean =
-        handlePasswordSaveIfNeeded(intent) || handleUnlockAccountIfNeeded(intent)
+        handlePasswordSaveIfNeeded(intent) ||
+            handleCreatePasskeyIfNeeded(intent) ||
+            handleGetPasskeyIfNeeded(intent) ||
+            handleUnlockAccountIfNeeded(intent)
+
+    /**
+     * Passkey creation: use the compact unlock dialog instead of launching MainActivity.
+     */
+    private fun handleCreatePasskeyIfNeeded(intent: Intent): Boolean {
+        if (intent.action != CREATE_PASSKEY_ACTION) return false
+        val createRequest = intent.getCreateCredentialRequestOrNull()
+        createRequest?.userId?.let { viewModel.switchAccountIfNeeded(it) }
+        val passkeyIntent = Intent(this, AutofillSaveUnlockActivity::class.java).apply {
+            putExtras(intent)
+            putExtra(EXTRA_CREDENTIAL_MANAGER_MODE, true)
+            putExtra(EXTRA_PASSKEY_CREATION_MODE, true)
+        }
+        saveUnlockLauncher.launch(passkeyIntent)
+        return true
+    }
+
+    /**
+     * Passkey get/assertion: use the compact unlock dialog instead of launching MainActivity.
+     */
+    private fun handleGetPasskeyIfNeeded(intent: Intent): Boolean {
+        if (intent.action != GET_PASSKEY_ACTION) return false
+        intent.getStringExtra(EXTRA_KEY_USER_ID)?.let { viewModel.switchAccountIfNeeded(it) }
+        val passkeyIntent = Intent(this, AutofillSaveUnlockActivity::class.java).apply {
+            putExtras(intent)
+            putExtra(EXTRA_UNLOCK_ONLY_MODE, true)
+            putExtra(EXTRA_PASSKEY_ASSERTION_MODE, true)
+        }
+        unlockOnlyLauncher.launch(passkeyIntent)
+        return true
+    }
 
     /**
      * Handles CredentialManager password creation (saving a password to the vault) with the
@@ -185,3 +220,7 @@ class CredentialProviderActivity : ComponentActivity() {
 
 private const val CREATE_PASSWORD_ACTION: String =
     "com.x8bit.bitwarden.credentials.ACTION_CREATE_PASSWORD"
+private const val CREATE_PASSKEY_ACTION: String =
+    "com.x8bit.bitwarden.credentials.ACTION_CREATE_PASSKEY"
+private const val GET_PASSKEY_ACTION: String =
+    "com.x8bit.bitwarden.credentials.ACTION_GET_PASSKEY"
