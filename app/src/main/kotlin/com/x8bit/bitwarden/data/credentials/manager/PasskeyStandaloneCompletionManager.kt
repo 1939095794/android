@@ -9,6 +9,8 @@ import androidx.credentials.PublicKeyCredential
 import androidx.credentials.exceptions.CreateCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.provider.BeginGetCredentialRequest
+import androidx.credentials.provider.CallingAppInfo
+import androidx.credentials.CreatePublicKeyCredentialRequest
 import androidx.credentials.provider.BeginGetCustomCredentialOption
 import androidx.credentials.provider.BeginGetPublicKeyCredentialOption
 import androidx.credentials.provider.PendingIntentHandler
@@ -38,6 +40,9 @@ import com.x8bit.bitwarden.data.credentials.model.Fido2RegisterCredentialResult
 import com.x8bit.bitwarden.data.credentials.util.getCreatePasskeyCredentialRequestOrNull
 import com.x8bit.bitwarden.data.vault.manager.model.GetCipherResult
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
+import com.x8bit.bitwarden.data.platform.manager.ciphermatching.CipherMatchingManager
+import com.bitwarden.ui.platform.base.util.toAndroidAppUriString
+import com.x8bit.bitwarden.data.credentials.model.PasskeyAttestationOptions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -65,6 +70,7 @@ class PasskeyStandaloneCompletionManager @Inject constructor(
     private val originManager: OriginManager,
     private val relyingPartyParser: RelyingPartyParser,
     private val clock: Clock,
+    private val cipherMatchingManager: CipherMatchingManager,
     private val json: Json,
     dispatcherManager: DispatcherManager,
 ) {
@@ -72,6 +78,7 @@ class PasskeyStandaloneCompletionManager @Inject constructor(
 
     fun completePasskeyCreation(
         intent: Intent,
+        onSelectCipherForCreation: ((List<CipherListView>, String, (CipherListView?) -> Unit) -> Unit)? = null,
         onResult: (Int, Intent?) -> Unit,
     ) {
         ioScope.launch {
@@ -92,10 +99,69 @@ class PasskeyStandaloneCompletionManager @Inject constructor(
                 return@launch
             }
             val callingAppInfo = systemRequest.callingAppInfo
-            val host = callingAppInfo.getAppOrigin()
-                .removePrefix("android:apk-key-hash:")
-                .ifBlank { callingAppInfo.packageName }
-            val cipherView = buildNewPasskeyCipherView(name = host, uri = host)
+            val attestationOptions = runCatching {
+                json.decodeFromString<PasskeyAttestationOptions>(createRequest.requestJson)
+            }.getOrNull()
+            // Match upstream CreateCredentialRequestExtensions: prefer the RP name and origin,
+            // then fall back to androidapp://<package> (never a raw apk-key-hash string).
+            val appUri = callingAppInfo.packageName.toAndroidAppUriString()
+            val rpUri = createRequest.origin?.takeIf { it.isNotBlank() } ?: appUri
+            val entryName = attestationOptions?.relyingParty?.name?.takeIf { it.isNotBlank() }
+                ?: callingAppInfo.packageName
+            val username = attestationOptions?.user?.name?.takeIf { it.isNotBlank() }
+            val candidates = findMatchingCiphersForCreation(userId, appUri, rpUri)
+            Timber.d(
+                "Passkey creation: callingApp=" + callingAppInfo.packageName + ", " +
+                    "rpUri=" + rpUri + ", entryName=" + entryName + ", " +
+                    "matchingCiphers=" + candidates.size,
+            )
+            if (onSelectCipherForCreation != null && candidates.isNotEmpty()) {
+                onSelectCipherForCreation(candidates, entryName) { selected ->
+                    ioScope.launch {
+                        val cipherView = selected?.let {
+                            (vaultRepository.getCipher(cipherId = it.id.orEmpty()) as? GetCipherResult.Success)?.cipherView
+                        } ?: buildNewPasskeyCipherView(
+                        name = entryName,
+                        uri = rpUri,
+                        username = username,
+                    )
+                        registerPasskey(
+                            userId = userId,
+                            callingAppInfo = callingAppInfo,
+                            createRequest = createRequest,
+                            cipherView = cipherView,
+                            resultIntent = resultIntent,
+                            onResult = onResult,
+                        )
+                    }
+                }
+                return@launch
+            }
+            val cipherView = buildNewPasskeyCipherView(
+                name = entryName,
+                uri = rpUri,
+                username = username,
+            )
+            registerPasskey(
+                userId = userId,
+                callingAppInfo = callingAppInfo,
+                createRequest = createRequest,
+                cipherView = cipherView,
+                resultIntent = resultIntent,
+                onResult = onResult,
+            )
+        }
+    }
+
+    private fun registerPasskey(
+        userId: String,
+        callingAppInfo: CallingAppInfo,
+        createRequest: CreatePublicKeyCredentialRequest,
+        cipherView: CipherView,
+        resultIntent: Intent,
+        onResult: (Int, Intent?) -> Unit,
+    ) {
+        ioScope.launch {
             // User verification was already performed by the standalone unlock dialog (or the
             // system biometric prompt); mirror the upstream CredentialProviderViewModel so the
             // SDK does not fail a UV-required attestation request.
@@ -134,6 +200,22 @@ class PasskeyStandaloneCompletionManager @Inject constructor(
             }
             onResult(Activity.RESULT_OK, resultIntent)
         }
+    }
+
+    private suspend fun findMatchingCiphersForCreation(
+        userId: String,
+        appUri: String,
+        rpUri: String,
+    ): List<CipherListView> {
+        val loadedState = withTimeoutOrNull(WAIT_FOR_DECRYPT_TIMEOUT_MS) {
+            vaultRepository.decryptCipherListResultStateFlow.first { it is DataState.Loaded }
+        }
+        val ciphers = loadedState?.data?.successes.orEmpty()
+            .filter { it.login != null && it.id != null }
+        val matched = cipherMatchingManager.filterCiphersForMatches(ciphers, appUri)
+            .ifEmpty { cipherMatchingManager.filterCiphersForMatches(ciphers, rpUri) }
+        Timber.d("Passkey creation candidates: appUri=$appUri, rpUri=$rpUri, count=${matched.size}")
+        return matched
     }
 
     fun completePasskeyAssertion(
@@ -207,7 +289,6 @@ class PasskeyStandaloneCompletionManager @Inject constructor(
                     val relyingPartyId = relyingPartyParser.parse(option)
                         ?: return@runCatching Fido2CredentialAssertionResult.Error.MissingHostUrl
                     val effectiveCallingAppInfo = callingAppInfo
-                        ?: return@runCatching Fido2CredentialAssertionResult.Error.InternalError
                     val originResult = originManager.validateOrigin(
                         relyingPartyId = relyingPartyId,
                         callingAppInfo = effectiveCallingAppInfo,
@@ -246,6 +327,7 @@ class PasskeyStandaloneCompletionManager @Inject constructor(
     private fun buildNewPasskeyCipherView(
         name: String,
         uri: String,
+        username: String? = null,
     ): CipherView {
         val now = clock.instant()
         return CipherView(
@@ -269,7 +351,7 @@ class PasskeyStandaloneCompletionManager @Inject constructor(
             identity = null,
             secureNote = null,
             login = LoginView(
-                username = null,
+                username = username,
                 password = null,
                 passwordRevisionDate = null,
                 uris = listOf(LoginUriView(uri = uri, match = null, uriChecksum = null)),

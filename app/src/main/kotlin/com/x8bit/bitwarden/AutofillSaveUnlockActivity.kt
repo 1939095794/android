@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,7 +21,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -28,6 +33,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -40,11 +47,14 @@ import androidx.credentials.exceptions.CreateCredentialCancellationException
 import androidx.credentials.exceptions.CreateCredentialUnknownException
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.provider.BeginGetCredentialRequest
+import androidx.credentials.provider.CallingAppInfo
 import androidx.credentials.provider.BeginGetCredentialResponse
 import androidx.credentials.provider.PendingIntentHandler
 import androidx.lifecycle.lifecycleScope
 import com.bitwarden.annotation.OmitFromCoverage
 import com.bitwarden.core.data.repository.model.DataState
+import com.bitwarden.vault.CipherListView
+import com.x8bit.bitwarden.data.autofill.util.login
 import com.bitwarden.ui.platform.manager.biometrics.model.BiometricsConfig
 import com.bitwarden.ui.platform.manager.biometrics.BiometricsManager
 import com.bitwarden.ui.platform.resource.BitwardenString
@@ -111,6 +121,10 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
 
     /** 是否显示主密码输入表单；有指纹时初始为 false（自动弹指纹），无指纹直接显示主密码。 */
     private val usePasswordInputState = mutableStateOf(false)
+    private val createCandidatesState = mutableStateOf<List<CipherListView>>(emptyList())
+    private val createEntryNameState = mutableStateOf("")
+    private val createCallInfoState = mutableStateOf<Pair<CallingAppInfo, Intent>?>(null)
+    private var createSelectionCallback: ((CipherListView?) -> Unit)? = null
 
     /** 是否已经自动弹出过指纹验证，避免重复触发。 */
     private var autoBiometricTriggered = false
@@ -394,16 +408,45 @@ class AutofillSaveUnlockActivity : AppCompatActivity() {
         }
     }
 
-    /** 通行密钥创建：解锁完成后直接回传 CreatePublicKeyCredentialResponse，不启动 MainActivity。 */
+    /** 通行密钥创建：解锁后在独立小窗中选择/新建登录条目，绝不启动 MainActivity。 */
     private fun completePasskeyCreation() {
         busyState.value = true
-        passkeyStandaloneCompletionManager.completePasskeyCreation(intent) { code, data ->
+        passkeyStandaloneCompletionManager.completePasskeyCreation(
+            intent = intent,
+            onSelectCipherForCreation = { candidates, entryName, callback ->
+                runOnUiThread {
+                    busyState.value = false
+                    createCandidatesState.value = candidates
+                    createEntryNameState.value = entryName
+                    showCreateCipherPicker()
+                    createSelectionCallback = callback
+                }
+            },
+        ) { code, data ->
             runOnUiThread {
                 if (resultDelivered) return@runOnUiThread
                 resultDelivered = true
                 busyState.value = false
                 setResult(code, data)
                 finish()
+            }
+        }
+    }
+
+    /** 显示原版式条目选择列表，但完全在本解锁小窗内完成，不跳转主 APP。 */
+    private fun showCreateCipherPicker() {
+        setContent {
+            BitwardenTheme {
+                PasskeyCipherPickerDialog(
+                    candidates = createCandidatesState.value,
+                    entryName = createEntryNameState.value,
+                    onSelect = { selected ->
+                        createCandidatesState.value = emptyList()
+                        createSelectionCallback?.invoke(selected)
+                        createSelectionCallback = null
+                    },
+                    onCancel = { deliverCancelAndFinish() },
+                )
             }
         }
     }
@@ -613,6 +656,74 @@ private fun UnlockSaveDialog(
                     ) {
                         Text("取消")
                     }
+                }
+            }
+        }
+    }
+}
+@Composable
+private fun PasskeyCipherPickerDialog(
+    candidates: List<CipherListView>,
+    entryName: String,
+    onSelect: (CipherListView?) -> Unit,
+    onCancel: () -> Unit,
+) {
+    var selectedIndex by androidx.compose.runtime.remember { mutableStateOf(0) }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.45f))
+            .padding(24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Card(shape = RoundedCornerShape(24.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("将通行密钥保存到", style = MaterialTheme.typography.titleMedium)
+                candidates.forEachIndexed { index, cipher ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = selectedIndex == index, onClick = { selectedIndex = index })
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(cipher.name.orEmpty(), style = MaterialTheme.typography.bodyMedium)
+                            cipher.login?.username?.takeIf { it.isNotBlank() }?.let { username ->
+                                Text(username, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+                HorizontalDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(
+                        selected = selectedIndex == candidates.size,
+                        onClick = { selectedIndex = candidates.size },
+                    )
+                    Text("新建登录条目（$entryName）", style = MaterialTheme.typography.bodyMedium)
+                }
+                Button(
+                    onClick = {
+                        onSelect(candidates.getOrNull(selectedIndex))
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("保存通行密钥")
+                }
+                TextButton(onClick = onCancel, modifier = Modifier.align(Alignment.End)) {
+                    Text("取消")
                 }
             }
         }
