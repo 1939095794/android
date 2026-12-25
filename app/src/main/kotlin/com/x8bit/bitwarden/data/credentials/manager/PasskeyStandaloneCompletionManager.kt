@@ -2,7 +2,6 @@ package com.x8bit.bitwarden.data.credentials.manager
 
 import android.app.Activity
 import android.content.Intent
-import androidx.credentials.CreatePublicKeyCredentialRequest
 import androidx.credentials.CreatePublicKeyCredentialResponse
 import androidx.credentials.GetCredentialResponse
 import androidx.credentials.GetPublicKeyCredentialOption
@@ -13,10 +12,6 @@ import androidx.credentials.provider.PendingIntentHandler
 import androidx.credentials.provider.ProviderCreateCredentialRequest
 import androidx.credentials.provider.ProviderGetCredentialRequest
 import com.bitwarden.core.data.manager.dispatcher.DispatcherManager
-import com.bitwarden.sdk.Fido2CredentialStore
-import com.bitwarden.fido.ClientData
-import com.bitwarden.fido.Origin
-import com.bitwarden.fido.UnverifiedAssetLink
 import com.bitwarden.vault.CipherRepromptType
 import com.bitwarden.vault.CipherType
 import com.bitwarden.vault.CipherView
@@ -24,20 +19,16 @@ import com.bitwarden.vault.LoginUriView
 import com.bitwarden.vault.LoginView
 import com.x8bit.bitwarden.data.auth.repository.AuthRepository
 import com.x8bit.bitwarden.data.platform.util.getAppOrigin
-import com.x8bit.bitwarden.data.platform.util.getSignatureFingerprintAsHexString
 import com.x8bit.bitwarden.data.credentials.model.Fido2CredentialAssertionResult
+import com.x8bit.bitwarden.data.credentials.model.ValidateOriginResult
+import com.x8bit.bitwarden.data.credentials.parser.RelyingPartyParser
 import com.x8bit.bitwarden.data.credentials.model.Fido2RegisterCredentialResult
 import com.x8bit.bitwarden.data.credentials.util.getCreatePasskeyCredentialRequestOrNull
-import com.x8bit.bitwarden.data.vault.datasource.sdk.VaultSdkSource
-import com.x8bit.bitwarden.data.vault.datasource.sdk.model.RegisterFido2CredentialRequest
-import com.x8bit.bitwarden.data.vault.datasource.sdk.util.toAndroidAttestationResponse
 import com.x8bit.bitwarden.data.vault.manager.model.GetCipherResult
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
 import com.x8bit.bitwarden.data.vault.repository.model.CreateCipherResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import timber.log.Timber
 import java.time.Clock
 import javax.inject.Inject
@@ -55,9 +46,8 @@ class PasskeyStandaloneCompletionManager @Inject constructor(
     private val authRepository: AuthRepository,
     private val vaultRepository: VaultRepository,
     private val bitwardenCredentialManager: BitwardenCredentialManager,
-    private val vaultSdkSource: VaultSdkSource,
-    private val fido2CredentialStore: Fido2CredentialStore,
-    private val json: Json,
+    private val originManager: OriginManager,
+    private val relyingPartyParser: RelyingPartyParser,
     private val clock: Clock,
     dispatcherManager: DispatcherManager,
 ) {
@@ -157,16 +147,20 @@ class PasskeyStandaloneCompletionManager @Inject constructor(
                 Fido2CredentialAssertionResult.Error.InternalError
             } else {
                 runCatching {
+                    val relyingPartyId = relyingPartyParser.parse(option)
+                        ?: return@runCatching Fido2CredentialAssertionResult.Error.MissingHostUrl
+                    val originResult = originManager.validateOrigin(
+                        relyingPartyId = relyingPartyId,
+                        callingAppInfo = systemRequest.callingAppInfo,
+                    )
+                    val origin = (originResult as? ValidateOriginResult.Success)?.origin
+                        ?: return@runCatching Fido2CredentialAssertionResult.Error.InternalError
                     bitwardenCredentialManager.authenticateFido2Credential(
                         userId = userId,
                         callingAppInfo = systemRequest.callingAppInfo,
                         request = option,
                         selectedCipherView = cipherView,
-                        origin = if (systemRequest.callingAppInfo.isOriginPopulated()) {
-                            systemRequest.callingAppInfo.getAppOrigin()
-                        } else {
-                            null
-                        },
+                        origin = origin,
                     )
                 }.getOrElse {
                     Timber.e(it, "Passkey assertion failed")
