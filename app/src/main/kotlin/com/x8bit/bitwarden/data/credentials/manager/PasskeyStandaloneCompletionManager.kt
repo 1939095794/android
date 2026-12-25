@@ -38,7 +38,6 @@ import com.x8bit.bitwarden.data.credentials.model.Fido2RegisterCredentialResult
 import com.x8bit.bitwarden.data.credentials.util.getCreatePasskeyCredentialRequestOrNull
 import com.x8bit.bitwarden.data.vault.manager.model.GetCipherResult
 import com.x8bit.bitwarden.data.vault.repository.VaultRepository
-import com.x8bit.bitwarden.data.vault.repository.model.CreateCipherResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -97,6 +96,14 @@ class PasskeyStandaloneCompletionManager @Inject constructor(
                 .removePrefix("android:apk-key-hash:")
                 .ifBlank { callingAppInfo.packageName }
             val cipherView = buildNewPasskeyCipherView(name = host, uri = host)
+            // User verification was already performed by the standalone unlock dialog (or the
+            // system biometric prompt); mirror the upstream CredentialProviderViewModel so the
+            // SDK does not fail a UV-required attestation request.
+            bitwardenCredentialManager.isUserVerified = true
+            Timber.d(
+                "Passkey creation: callingApp=" + callingAppInfo.packageName + ", " +
+                    "requestJsonLen=" + createRequest.requestJson.length,
+            )
             val result = runCatching {
                 bitwardenCredentialManager.registerFido2Credential(
                     userId = userId,
@@ -108,23 +115,17 @@ class PasskeyStandaloneCompletionManager @Inject constructor(
                 Timber.e(it, "Passkey creation failed")
                 Fido2RegisterCredentialResult.Error.InternalError
             }
+            bitwardenCredentialManager.isUserVerified = false
             Timber.d("Passkey creation: register result=$result")
             when (result) {
                 is Fido2RegisterCredentialResult.Success -> {
-                    // Only persist the new cipher after registration succeeded with this cipherView.
-                    val saved = vaultRepository.createCipher(cipherView = cipherView)
-                    if (saved !is CreateCipherResult.Success) {
-                        Timber.w("Passkey registered but cipher could not be saved")
-                        PendingIntentHandler.setCreateCredentialException(
-                            resultIntent,
-                            CreateCredentialCancellationException(),
-                        )
-                    } else {
-                        PendingIntentHandler.setCreateCredentialResponse(
-                            resultIntent,
-                            CreatePublicKeyCredentialResponse(result.responseJson),
-                        )
-                    }
+                    // The SDK already persisted the new passkey cipher via
+                    // Fido2CredentialStoreImpl.saveCredential() during registration. Creating it
+                    // again here duplicates the vault entry and can fail the pending intent.
+                    PendingIntentHandler.setCreateCredentialResponse(
+                        resultIntent,
+                        CreatePublicKeyCredentialResponse(result.responseJson),
+                    )
                 }
                 else -> PendingIntentHandler.setCreateCredentialException(
                     resultIntent,
