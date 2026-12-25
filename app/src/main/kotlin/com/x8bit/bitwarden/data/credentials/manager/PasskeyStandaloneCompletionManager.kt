@@ -9,6 +9,7 @@ import androidx.credentials.PublicKeyCredential
 import androidx.credentials.exceptions.CreateCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.provider.BeginGetCredentialRequest
+import androidx.credentials.provider.BeginGetCustomCredentialOption
 import androidx.credentials.provider.BeginGetPublicKeyCredentialOption
 import androidx.credentials.provider.PendingIntentHandler
 import androidx.credentials.provider.ProviderCreateCredentialRequest
@@ -161,6 +162,12 @@ class PasskeyStandaloneCompletionManager @Inject constructor(
             val beginOption = beginRequest?.beginGetCredentialOptions
                 ?.filterIsInstance<BeginGetPublicKeyCredentialOption>()
                 ?.firstOrNull()
+            val customOption = beginRequest?.beginGetCredentialOptions
+                ?.filterIsInstance<BeginGetCustomCredentialOption>()
+                ?.firstOrNull {
+                    it.type == "android.credentials.TYPE_PUBLIC_KEY_CREDENTIAL" ||
+                        it.type == "androidx.credentials.TYPE_PUBLIC_KEY_CREDENTIAL"
+                }
             val option = systemRequest?.credentialOptions
                 ?.filterIsInstance<GetPublicKeyCredentialOption>()
                 ?.firstOrNull()
@@ -168,6 +175,16 @@ class PasskeyStandaloneCompletionManager @Inject constructor(
                     GetPublicKeyCredentialOption(
                         requestJson = it.requestJson,
                         clientDataHash = it.clientDataHash,
+                    )
+                }
+                ?: customOption?.candidateQueryData?.getString(
+                    "androidx.credentials.BUNDLE_KEY_REQUEST_JSON",
+                )?.let { requestJson ->
+                    GetPublicKeyCredentialOption(
+                        requestJson = requestJson,
+                        clientDataHash = customOption.candidateQueryData.getByteArray(
+                            "androidx.credentials.BUNDLE_KEY_CLIENT_DATA_HASH",
+                        ),
                     )
                 }
             val callingAppInfo = systemRequest?.callingAppInfo ?: beginRequest?.callingAppInfo
